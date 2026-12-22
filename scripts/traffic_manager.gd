@@ -1,102 +1,105 @@
 class_name TrafficManager
 extends Node3D
-## Pool of traffic cars, spawning, spacing and simple lane-change AI.
+## Pool of traffic cars (car2.glb / car3.glb), spawning, natural spacing and
+## simple lane-change AI.
+##   one-way: cars drive in the player's direction, two lanes.
+##   two-way: cars drive against the player, the same two left lanes.
 
 const SPAWN_Z := GameConfig.TRAFFIC_SPAWN_Z
 
 var pool: Array[TrafficCar] = []
 var active_count := 0
-var _spawn_timer := 0.4
-var _type_weights: Array[float] = []
-var _type_total := 0.0
-var _models: Dictionary = {}
-var _type_colors: Array = []
+var two_way := false
+var speed_level := 1
+var density_level := 1
+var _spawn_timer := 0.5
+var _built := false
+var _speed_paces: Array[float] = [24.0, 20.0]     # signed m/s per lane
+
+
+func configure(p_two_way: bool, p_speed_level: int, p_density_level: int) -> void:
+	two_way = p_two_way
+	speed_level = clampi(p_speed_level, 0, 2)
+	density_level = clampi(p_density_level, 0, 2)
+	var table: Array[float] = GameConfig.TRAFFIC_SPEED_TWOWAY_KMH if two_way else GameConfig.TRAFFIC_SPEED_ONEWAY_KMH
+	var scale: float = GameConfig.TRAFFIC_SPEED_SCALE[speed_level]
+	var dir := -1.0 if two_way else 1.0
+	_speed_paces.clear()
+	for lane in GameConfig.TRAFFIC_LANES.size():
+		_speed_paces.append(dir * table[lane] / 3.6 * scale)
 
 
 func build() -> void:
-	_type_weights.clear()
-	_type_total = 0.0
-	for t in GameConfig.TRAFFIC_TYPES:
-		_type_total += float(t["weight"])
-		_type_weights.append(_type_total)
-		_models[t["model"]] = load("res://assets/models/%s.gltf" % t["model"])
-
+	if _built:
+		return
+	_built = true
 	for i in GameConfig.TRAFFIC_POOL_SIZE:
-		var type_index := _pick_type_index()
-		var spec: Dictionary = GameConfig.TRAFFIC_TYPES[type_index]
+		var model_id: int = GameConfig.TRAFFIC_MODELS[i % GameConfig.TRAFFIC_MODELS.size()]
 		var car := TrafficCar.new()
-		car.name = "Traffic_%s_%d" % [spec["model"], i]
-		car.type_index = type_index
-		car.model_name = spec["model"]
-		car.half_length = float(spec["length"]) * 0.5
-		car.half_width = float(spec["width"]) * 0.5
+		car.name = "Traffic_Car%d_%d" % [model_id, i]
+		car.model_id = model_id
 		add_child(car)
-		var visual: Node3D = (_models[car.model_name] as PackedScene).instantiate()
-		var colors: Array = spec["colors"]
-		var color: Color = colors[randi() % colors.size()]
-		var mats := CarMaterials.new(color, 0.45, false)
-		mats.apply(visual)
-		car.setup_visual(visual, mats)
+		var model := CarModel.new()
+		model.name = "Model"
+		car.setup_visual(model)
+		model.build(model_id)
+		car.half_length = model.half_length - 0.10
+		car.half_width = model.half_width
 		car.deactivate()
 		pool.append(car)
-
-
-func _pick_type_index() -> int:
-	var r := randf() * _type_total
-	for i in _type_weights.size():
-		if r <= _type_weights[i]:
-			return i
-	return _type_weights.size() - 1
 
 
 func reset() -> void:
 	for car in pool:
 		car.deactivate()
 	active_count = 0
-	_spawn_timer = 0.5
-	# Pre-fill the road ahead with spaced traffic, always leaving a free lane.
-	var bands: Array[float] = [-55.0, -86.0, -118.0, -150.0, -184.0, -218.0, -250.0]
-	for band_z in bands:
-		var lanes: Array[int] = [0, 1, 2]
-		lanes.shuffle()
-		var spawn_count := 2 if randf() < 0.35 else 1
-		var offset := 0.0
-		for k in spawn_count:
-			_spawn_in_lane(lanes[k], band_z - offset)
-			offset += randf_range(6.0, 12.0)
+	_spawn_timer = 0.6
+	var lanes_n := GameConfig.TRAFFIC_LANES.size()
+	# Pre-fill the road ahead with spaced traffic, always leaving the player
+	# lane (right lane, x = 9.0) free.
+	var band_count: int = GameConfig.TRAFFIC_DENSITY_PREFILL[density_level]
+	for b in band_count:
+		var band_z := -58.0 - b * 33.0
+		var order: Array[int] = []
+		for li in lanes_n:
+			order.append(li)
+		order.shuffle()
+		_spawn_in_lane(order[0], band_z)
+		# Fill both lanes on some bands when density allows it.
+		if band_count >= 5 and b % 2 == 1:
+			_spawn_in_lane(order[1], band_z - randf_range(7.0, 13.0))
 
 
 func update_traffic(delta: float, player_speed: float) -> int:
 	## Returns the number of active cars after recycling/spawning.
+	var max_active: int = GameConfig.TRAFFIC_DENSITY_MAX[density_level]
 	for car in pool:
 		if not car.active:
 			continue
 		car.ai_timer -= delta
 		if car.ai_timer <= 0.0 and car.state == TrafficCar.State.CRUISE:
-			car.ai_timer = randf_range(0.35, 0.6)
+			car.ai_timer = randf_range(0.30, 0.55)
 			_ai_think(car)
 		car.update_car(delta, player_speed)
 		if car.z > GameConfig.TRAFFIC_DESPAWN_BEHIND or car.z < GameConfig.TRAFFIC_DESPAWN_FRONT:
 			car.deactivate()
+	active_count = _count_active()
 	_spawn_timer -= delta
 	if _spawn_timer <= 0.0:
-		if _try_spawn():
-			_spawn_timer = randf_range(0.42, 0.95)
+		if active_count < max_active and _try_spawn():
+			var interval: Vector2 = GameConfig.TRAFFIC_DENSITY_INTERVAL[density_level]
+			_spawn_timer = randf_range(interval.x, interval.y)
 		else:
 			_spawn_timer = 0.25
-	active_count = 0
-	for car in pool:
-		if car.active:
-			active_count += 1
 	return active_count
 
 
-func _active_cars() -> Array[TrafficCar]:
-	var out: Array[TrafficCar] = []
+func _count_active() -> int:
+	var n := 0
 	for car in pool:
 		if car.active:
-			out.append(car)
-	return out
+			n += 1
+	return n
 
 
 func _spawn_in_lane(lane: int, z_pos: float) -> TrafficCar:
@@ -107,89 +110,86 @@ func _spawn_in_lane(lane: int, z_pos: float) -> TrafficCar:
 	if free.is_empty():
 		return null
 	var car: TrafficCar = free[randi() % free.size()]
-	var base_kmh := GameConfig.LANE_SPEED_KMH[lane]
-	var speed_ms := base_kmh / 3.6 * randf_range(0.86, 1.14)
-	var colors: Array = GameConfig.TRAFFIC_TYPES[car.type_index]["colors"]
-	car.respawn(lane, GameConfig.lane_x(lane) + randf_range(-0.25, 0.25), z_pos, speed_ms, colors[randi() % colors.size()])
+	var pace: float = _speed_paces[lane]
+	var spread := randf_range(0.92, 1.08) if two_way else randf_range(0.86, 1.14)
+	var signed_speed := pace * spread
+	car.respawn(lane, GameConfig.TRAFFIC_LANES[lane] + randf_range(-0.18, 0.18), z_pos,
+		signed_speed, two_way, GameConfig.TRAFFIC_LANES)
 	return car
 
 
 func _try_spawn() -> bool:
-	if active_count >= GameConfig.TRAFFIC_POOL_SIZE - 2:
-		return false
-	for attempt in 8:
-		var lane := randi() % 3
-		var z_pos := SPAWN_Z - randf_range(0.0, 22.0)
-		if not _lane_gap_free(lane, z_pos, 22.0):
-			continue
-		if _blocks_all_lanes(z_pos):
+	var max_gap := 0.0
+	var attempts := 10
+	for attempt in attempts:
+		var lane := randi() % GameConfig.TRAFFIC_LANES.size()
+		var z_pos := SPAWN_Z - randf_range(0.0, 18.0)
+		var min_gap := 24.0 if two_way else 20.0
+		if not _lane_gap_free(lane, z_pos, min_gap):
 			continue
 		if _spawn_in_lane(lane, z_pos) != null:
 			return true
-	return false
+	return max_gap > 0.0
 
 
 func _lane_gap_free(lane: int, z_pos: float, min_gap: float) -> bool:
-	var lx := GameConfig.lane_x(lane)
 	for car in pool:
 		if not car.active:
 			continue
-		var in_lane := absf(car.x - lx) < 2.4 or car.target_lane == lane or car.lane == lane
+		var in_lane := car.lane == lane or car.target_lane == lane
 		if in_lane and absf(car.z - z_pos) < min_gap:
 			return false
 	return true
 
 
-func _blocks_all_lanes(z_pos: float) -> bool:
-	var blocked := [false, false, false]
-	for car in pool:
-		if not car.active:
-			continue
-		if absf(car.z - z_pos) < 15.0:
-			for l in 3:
-				if absf(car.x - GameConfig.lane_x(l)) < 2.3:
-					blocked[l] = true
-	return blocked[0] and blocked[1] and blocked[2]
-
-
 func _ai_think(car: TrafficCar) -> void:
-	if car.lane_change_cooldown > 0.0:
-		return
-	# Find the closest car ahead in the same lane.
+	# Reset to the lane pace first; following / lane-change logic may adjust it.
+	car.desired_speed = car.cruise_speed
+	var dir := -1.0 if car.oncoming else 1.0
+
+	# Closest car ahead in the same lane (relative to this car's direction).
 	var blocked_by: TrafficCar = null
 	var best_gap := 1e9
 	for other in pool:
 		if other == car or not other.active:
 			continue
-		if absf(other.x - car.x) > 2.0:
+		if other.oncoming != car.oncoming:
 			continue
-		var gap := car.z - other.z
+		var same_lane := other.lane == car.lane or other.target_lane == car.lane
+		if not same_lane and absf(other.x - car.x) > 2.0:
+			continue
+		var gap := (other.z - car.z) * dir
 		if gap > 0.5 and gap < best_gap:
 			best_gap = gap
 			blocked_by = other
+
+	if blocked_by != null:
+		var safe_gap := 10.0 + absf(car.speed) * 0.45
+		if best_gap < safe_gap and absf(blocked_by.speed) < absf(car.desired_speed):
+			# Slow down smoothly to keep a natural distance.
+			car.desired_speed = dir * maxf(absf(blocked_by.speed) - 0.4, 2.0)
+
+	# Oncoming cars never change lanes.
+	if car.oncoming or car.lane_change_cooldown > 0.0:
+		return
+
 	var wants_change := false
-	if blocked_by != null and best_gap < 24.0 and blocked_by.speed < car.desired_speed - 0.8:
+	if blocked_by != null and best_gap < 22.0 and absf(blocked_by.speed) < absf(car.cruise_speed) - 0.8:
 		wants_change = true
-	elif randf() < 0.06:
-		# occasional courtesy move back to the right lane
-		wants_change = car.lane < 2 or car.lane > 0
+	elif randf() < 0.04:
+		wants_change = true
 	if not wants_change:
 		return
-	var candidates: Array[int] = []
-	if car.lane > 0:
-		candidates.append(car.lane - 1)   # overtaking lane
-	if car.lane < 2:
-		candidates.append(car.lane + 1)
-	for cand in candidates:
-		if _lane_change_safe(car, cand):
-			car.start_lane_change(cand)
-			# Adapt cruising speed to the new lane's pace.
-			car.desired_speed = (GameConfig.LANE_SPEED_KMH[cand] / 3.6) * randf_range(0.88, 1.12)
-			return
+	var cand := 1 - car.lane
+	if _lane_change_safe(car, cand):
+		car.start_lane_change(cand)
+		var pace: float = _speed_paces[cand]
+		car.cruise_speed = pace * (0.86 + randf() * 0.28)
+		car.desired_speed = car.cruise_speed
 
 
 func _lane_change_safe(car: TrafficCar, cand_lane: int) -> bool:
-	var lx := GameConfig.lane_x(cand_lane)
+	var lx: float = GameConfig.TRAFFIC_LANES[cand_lane]
 	for other in pool:
 		if other == car or not other.active:
 			continue

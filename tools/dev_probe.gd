@@ -1,16 +1,30 @@
 extends Node
-## Development probe: drives the real game automatically to validate gameplay
-## paths and to capture screenshots. Only loaded when the game is started with
-## `-- --probe`. Not used in normal play.
+## Development probe: drives the real game through its HUD buttons, checks
+## settings, both traffic modes, camera modes, handling, pause, crash and
+## menu flows, and captures screenshots. Only loaded with `-- --probe`.
 ##   godot --path . -- --probe [--shots=/tmp/shots]
 
+const STATE_MENU := 0
+const STATE_PLAYING := 1
+const STATE_PAUSED := 2
+const STATE_CRASHED := 3
+const OV_NONE := 0
+const OV_MENU := 1
+const OV_SETTINGS := 2
+const OV_CONTROLS := 3
+const OV_PAUSE := 4
+const OV_CRASH := 5
+
 var main: Node
+var hud: Node
 var shot_dir := "/tmp/shots"
 var shots_enabled := true
+var _fail := 0
 
 
 func _ready() -> void:
 	main = get_parent()
+	hud = main.hud
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--shots="):
 			shot_dir = a.substr(8)
@@ -38,114 +52,343 @@ func _shot(name: String) -> void:
 		print("PROBE shot ", name)
 
 
-func _run() -> void:
-	await _sleep(0.9)
-	print("PROBE start state=", main.state, " best=", main.best, " cars=", main.traffic.active_count, " speed=", snappedf(main.player.get_speed_kmh(), 0.1))
-	await _shot("01_start_chase")
+func _check(label: String, cond: bool, detail: String = "") -> void:
+	if cond:
+		print("PROBE PASS ", label, " ", detail)
+	else:
+		_fail += 1
+		print("PROBE FAIL ", label, " ", detail)
 
-	# --- accelerate & steer ---
-	Input.action_press("accelerate")
-	await _sleep(2.4)
-	print("PROBE accel speed=", snappedf(main.player.get_speed_kmh(), 0.1), " gear=", main.player.get_gear(), " x=", snappedf(main.player.x, 0.01), " dist_m=", snappedf(main.distance_m, 1.0))
-	await _shot("02_accelerating")
-	Input.action_press("steer_right")
-	await _sleep(0.50)
-	Input.action_release("steer_right")
-	await _sleep(0.20)
-	var x_after_right: float = main.player.x
-	Input.action_press("steer_left")
-	await _sleep(0.60)
-	Input.action_release("steer_left")
-	await _sleep(0.20)
-	print("PROBE steer x_after_right=", snappedf(x_after_right, 0.01), " x_after_left=", snappedf(main.player.x, 0.01))
-	await _shot("03_steering")
 
-	# --- close traffic view ---
-	var close_car: TrafficCar = null
+func _tap_rect(r: Rect2) -> void:
+	var pos := r.get_center()
+	hud._pointer_down("probe", pos)
+	hud._pointer_up("probe")
+
+
+func _tap_btn(id: String) -> bool:
+	hud._layout()
+	if not hud._overlay_buttons.has(id):
+		print("PROBE FAIL missing button ", id)
+		_fail += 1
+		return false
+	_tap_rect(hud._overlay_buttons[id])
+	return true
+
+
+func _tap_option(group: String, idx: int) -> bool:
+	hud._layout()
+	for row in hud._option_rows:
+		if str(row["group"]) == group:
+			var chips: Array = row["chips"]
+			if idx < chips.size():
+				_tap_rect(chips[idx])
+				return true
+	print("PROBE FAIL missing option ", group, " ", idx)
+	_fail += 1
+	return false
+
+
+func _active() -> Array:
+	var out: Array = []
 	for car in main.traffic.pool:
 		if car.active:
-			close_car = car
-			break
-	if close_car:
-		close_car.z = -16.0
-		close_car.prev_z = -16.0
-		close_car.x = main.player.x + 3.4
-		close_car.lane = 2
-		close_car.target_lane = 2
-		close_car.speed = 22.0
-		close_car.desired_speed = 22.0
-		await _sleep(0.25)
-		await _shot("03a_traffic_close")
+			out.append(car)
+	return out
 
-	# --- forced overtake to validate scoring ---
+
+func _avg_abs_speed() -> float:
+	var arr := _active()
+	if arr.is_empty():
+		return 0.0
+	var total := 0.0
+	for car in arr:
+		total += absf(car.speed)
+	return total / arr.size()
+
+
+func _cars_in_traffic_lanes() -> bool:
+	for car in _active():
+		if car.x < 1.2 or car.x > 6.0:
+			return false
+	return true
+
+
+func _run() -> void:
+	await _sleep(0.8)
+	print("PROBE start state=", main.state, " overlay=", hud.overlay, " cars=", _active().size())
+	print("PROBE models player_len=", snappedf(main.player.model.length, 0.01), " wheels=", main.player.model.wheels.size(),
+		" traffic_model_ids=", main.traffic.pool[0].model_id, ",", main.traffic.pool[1].model_id,
+		" traffic_len=", snappedf(main.traffic.pool[0].model.length, 0.01), ",", snappedf(main.traffic.pool[1].model.length, 0.01))
+	_check("starts_in_menu", main.state == STATE_MENU and hud.overlay == OV_MENU)
+	_check("player_is_car1", main.player.model.car_id == 1)
+	_check("traffic_is_car2_car3", main.traffic.pool[0].model.car_id == 2 and main.traffic.pool[1].model.car_id == 3)
+	_check("prefill_oneway", _active().size() > 0 and _cars_in_traffic_lanes(), "cars=" + str(_active().size()))
+	await _shot("01_menu")
+
+	# --- one-way traffic check ---
+	var all_forward := true
+	for car in _active():
+		if car.oncoming or car.speed <= 0.0:
+			all_forward = false
+	_check("oneway_direction", all_forward)
+
+	# --- settings: two-way mode ---
+	_tap_option("mode", 1)
+	await _wait(2)
+	var all_oncoming := _active().size() > 0
+	for car in _active():
+		if not car.oncoming or car.speed >= 0.0:
+			all_oncoming = false
+	_check("twoway_direction", main.traffic_two_way and all_oncoming, "cars=" + str(_active().size()))
+	_check("twoway_lanes", _cars_in_traffic_lanes())
+	await _shot("02_menu_twoway")
+
+	# --- settings: traffic speed (low vs high) ---
+	_tap_option("speed", 0)
+	await _wait(2)
+	var low_speed := _avg_abs_speed()
+	_tap_option("speed", 2)
+	await _wait(2)
+	var high_speed := _avg_abs_speed()
+	_check("speed_setting", high_speed > low_speed * 1.4, "low=%.1f high=%.1f" % [low_speed, high_speed])
+	print("PROBE speeds km/h low=", snappedf(low_speed * 3.6, 0.1), " high=", snappedf(high_speed * 3.6, 0.1))
+
+	# --- settings: traffic density (low vs high) ---
+	_tap_option("density", 0)
+	await _wait(2)
+	var low_density := _active().size()
+	_tap_option("density", 2)
+	await _wait(2)
+	var high_density := _active().size()
+	_check("density_setting", high_density > low_density, "low=%d high=%d" % [low_density, high_density])
+	await _shot("03_menu_high_density")
+
+	# Back to default settings for gameplay: one-way, medium speed, medium density.
+	_tap_option("mode", 0)
+	_tap_option("speed", 1)
+	_tap_option("density", 1)
+	await _wait(2)
+
+	# --- controls overlay ---
+	_tap_btn("controls")
+	await _wait(3)
+	_check("controls_overlay", hud.overlay == OV_CONTROLS)
+	await _shot("04_controls")
+	_tap_btn("back")
+	await _wait(2)
+	_check("controls_back", hud.overlay == OV_MENU)
+
+	# --- start button ---
+	_tap_btn("start")
+	await _wait(4)
+	_check("start_button", main.state == STATE_PLAYING and hud.overlay == OV_NONE)
+	var start_kmh: float = main.player.get_speed_kmh()
+	await _shot("05_gameplay_chase")
+
+	# --- pedals: gas (hold / release) ---
+	var gas_pos: Vector2 = (hud._rects["gas"] as Rect2).get_center()
+	hud._pointer_down("gp", gas_pos)
+	await _sleep(1.2)
+	var gas_held: bool = hud.is_pad_pressed("gas")
+	var after_gas: float = main.player.get_speed_kmh()
+	hud._pointer_up("gp")
+	await _sleep(0.15)
+	_check("gas_hold", gas_held and after_gas > start_kmh + 12.0, "%.1f -> %.1f km/h" % [start_kmh, after_gas])
+	_check("gas_release", not hud.is_pad_pressed("gas"))
+
+	# --- pedals: brake (hold / release) ---
+	var brake_pos: Vector2 = (hud._rects["brake"] as Rect2).get_center()
+	var before_brake: float = main.player.get_speed_kmh()
+	hud._pointer_down("bp", brake_pos)
+	await _sleep(0.45)
+	var brake_held: bool = hud.is_pad_pressed("brake")
+	var after_brake: float = main.player.get_speed_kmh()
+	hud._pointer_up("bp")
+	await _sleep(0.1)
+	_check("brake_hold", brake_held and after_brake < before_brake - 20.0, "%.1f -> %.1f km/h" % [before_brake, after_brake])
+	_check("brake_release", not hud.is_pad_pressed("brake"))
+
+	# --- steering pads + front wheel steering visual ---
+	main.player.x = 5.4
+	var x0: float = main.player.x
+	var right_pos: Vector2 = hud._pad_centers["right"]
+	hud._pointer_down("rp", right_pos)
+	await _sleep(0.55)
+	var steer_wheel_y: float = (main.player.model._wheel_info[0]["pivot"] as Node3D).rotation.y
+	var spin_during: float = main.player.model._spin
+	var x_right: float = main.player.x
+	hud._pointer_up("rp")
+	await _sleep(0.15)
+	_check("right_pad", x_right > x0 + 0.8 and not hud.is_pad_pressed("right"), "x %.2f -> %.2f" % [x0, x_right])
+	_check("front_wheel_steers", absf(steer_wheel_y) > 0.05, "wheel_yaw=%.2f" % steer_wheel_y)
+	_check("wheels_spin", absf(spin_during) > 0.1, "spin=%.2f" % spin_during)
+	var left_pos: Vector2 = hud._pad_centers["left"]
+	hud._pointer_down("lp", left_pos)
+	await _sleep(0.6)
+	var x_left: float = main.player.x
+	hud._pointer_up("lp")
+	await _sleep(0.15)
+	_check("left_pad", x_left < x_right - 0.8 and not hud.is_pad_pressed("left"), "x %.2f -> %.2f" % [x_right, x_left])
+
+	# --- natural spacing: no two cars in the same lane overlap ---
+	var min_gap := 1e9
+	var active_snapshot := _active()
+	for i in active_snapshot.size():
+		for j in range(i + 1, active_snapshot.size()):
+			var a: TrafficCar = active_snapshot[i]
+			var b: TrafficCar = active_snapshot[j]
+			if a.oncoming == b.oncoming and absf(a.x - b.x) < 1.5:
+				min_gap = minf(min_gap, absf(a.z - b.z))
+	_check("traffic_spacing", min_gap > 4.2, "min_gap=%.1f cars=%d" % [min_gap, active_snapshot.size()])
+
+	# --- high speed handling (free right lane) ---
+	main.player.x = 9.0
+	main.player.lateral_vel = 0.0
+	Input.action_press("accelerate")
+	await _sleep(6.5)
+	Input.action_release("accelerate")
+	var top_kmh: float = main.player.get_speed_kmh()
+	_check("acceleration", top_kmh > 170.0 and main.state == STATE_PLAYING, "%.1f km/h" % top_kmh)
+	print("PROBE handling speed=", snappedf(top_kmh, 0.1), " x=", snappedf(main.player.x, 0.01), " gear=", main.player.get_gear())
+	var x_fast: float = main.player.x
+	Input.action_press("steer_right")
+	await _sleep(0.30)
+	var slide: float = absf(main.player.lateral_vel)
+	Input.action_release("steer_right")
+	await _sleep(0.25)
+	_check("high_speed_steer_stable", absf(main.player.x - x_fast) > 0.2 and absf(main.player.x - x_fast) < 3.6 and slide < 9.0, "dx=%.2f lat=%.2f" % [absf(main.player.x - x_fast), slide])
+
+	# --- overtake scoring ---
+	main.player.x = 9.0
 	var target: TrafficCar = null
-	for car in main.traffic.pool:
-		if car.active and car.z < -20.0:
+	for car in _active():
+		if car.z < -20.0:
 			target = car
 			break
 	if target:
-		target.z = -5.0
-		target.prev_z = -5.0
-		target.x = main.player.x + 1.95
+		target.lane = 1
+		target.target_lane = 1
+		target.state = TrafficCar.State.CRUISE
+		target.oncoming = false
+		target.x = 5.4
+		target.z = -8.0
+		target.prev_z = -8.0
 		target.speed = 4.0
 		target.desired_speed = 4.0
-		await _sleep(1.1)
-		print("PROBE overtake score=", main.score, " combo=", main.combo, " overtakes=", main.overtakes_count, " target_z=", snappedf(target.z, 0.1))
-		await _shot("03b_overtake_popup")
+		target.cruise_speed = 4.0
+		target.lane_change_cooldown = 20.0
+		target.ai_timer = 5.0
+		await _sleep(1.0)
+		_check("overtake_score", main.score > 0, "score=%d" % main.score)
+		await _shot("06_overtake")
+	else:
+		_check("overtake_score", false, "no target")
 
-	# --- camera modes ---
-	main._toggle_camera()
-	await _sleep(0.80)
-	await _shot("04_high_camera")
-	print("PROBE camera_mode=", main.camera_mode)
-	main._toggle_camera()
-	await _sleep(0.80)
+	# --- cameras: 3 modes via HUD button ---
+	hud._layout()
+	var cam_pos: Vector2 = (hud._rects["camera"] as Rect2).get_center()
+	_tap_rect(Rect2(cam_pos, Vector2.ZERO))
+	await _sleep(1.2)
+	_check("camera_mode_1", main.camera_mode == 1, "cam_y=%.1f" % main.camera_rig.cam.position.y)
+	await _shot("07_camera_high")
+	_tap_rect(Rect2(cam_pos, Vector2.ZERO))
+	await _sleep(1.4)
+	_check("camera_mode_2", main.camera_mode == 2 and main.camera_rig.cam.position.y > 20.0, "cam_y=%.1f" % main.camera_rig.cam.position.y)
+	await _shot("08_camera_top")
+	_tap_rect(Rect2(cam_pos, Vector2.ZERO))
+	await _sleep(1.2)
+	_check("camera_mode_0", main.camera_mode == 0 and main.camera_rig.cam.position.y < 3.5, "cam_y=%.1f" % main.camera_rig.cam.position.y)
+	await _shot("09_camera_chase")
 
 	# --- lights & hazard buttons ---
-	main._toggle_lights()
-	await _wait(4)
-	var lights_after_toggle: bool = main.lights_on
-	main._toggle_lights()
-	main._toggle_hazard()
+	hud._layout()
+	var lights_before: bool = main.lights_on
+	_tap_rect((hud._rects["lights"] as Rect2).grow(4.0))
+	await _wait(3)
+	_check("lights_button", main.lights_on != lights_before)
+	_tap_rect((hud._rects["lights"] as Rect2).grow(4.0))
+	_tap_rect((hud._rects["hazard"] as Rect2).grow(4.0))
 	await _sleep(0.25)
-	print("PROBE lights_toggled=", lights_after_toggle, " hazard=", main.hazard_on)
-	await _shot("04b_lights_hazard")
-	main._toggle_hazard()
-	Input.action_release("accelerate")
+	_check("hazard_button", main.hazard_on)
+	await _shot("10_lights_hazard")
+	_tap_rect((hud._rects["hazard"] as Rect2).grow(4.0))
+	await _wait(2)
 
-	# --- pause ---
-	await _sleep(0.2)
-	main._pause()
-	await _wait(6)
-	print("PROBE paused state=", main.state)
-	await _shot("05_pause")
-	main._resume()
-	await _sleep(0.2)
+	# --- pause, settings from pause, two-way traffic, resume ---
+	hud._layout()
+	_tap_rect((hud._rects["pause"] as Rect2).grow(4.0))
+	await _wait(5)
+	_check("pause_button", main.state == STATE_PAUSED and hud.overlay == OV_PAUSE)
+	await _shot("11_pause")
+	_tap_btn("settings")
+	await _wait(3)
+	_check("pause_settings", hud.overlay == OV_SETTINGS)
+	await _shot("12_settings")
+	_tap_option("mode", 1)
+	await _wait(2)
+	_check("settings_twoway_active", main.traffic_two_way and _active().size() > 0)
+	_tap_btn("back")
+	await _wait(2)
+	_check("settings_back_to_pause", hud.overlay == OV_PAUSE)
+	_tap_btn("resume")
+	await _sleep(0.8)
+	var oncoming_now := 0
+	for car in _active():
+		if car.oncoming and car.speed < 0.0:
+			oncoming_now += 1
+	_check("resume_button", main.state == STATE_PLAYING and hud.overlay == OV_NONE)
+	_check("twoway_gameplay", oncoming_now > 0 and _cars_in_traffic_lanes(), "oncoming=%d" % oncoming_now)
+	await _shot("13_twoway_gameplay")
 
-	# --- forced high-speed crash to validate crash flow ---
-	var target2: TrafficCar = null
-	for car in main.traffic.pool:
-		if car.active and car.z < -12.0 and car != target:
-			target2 = car
+	# --- two-way crash flow ---
+	var crash_car: TrafficCar = null
+	for car in _active():
+		if car.z < -20.0:
+			crash_car = car
 			break
-	if target2:
-		target2.z = -1.8
-		target2.prev_z = -1.8
-		target2.x = main.player.x
-		target2.speed = 18.0
-		main.player.speed = 52.0
+	if crash_car:
+		main.player.x = 5.4
+		crash_car.x = 5.4
+		crash_car.lane = 1
+		crash_car.target_lane = 1
+		crash_car.oncoming = true
+		crash_car.z = -10.0
+		crash_car.prev_z = -10.0
+		crash_car.speed = -18.0
+		crash_car.desired_speed = -18.0
+		crash_car.cruise_speed = -18.0
+		crash_car.ai_timer = 5.0
+		main.player.speed = 24.0
 		main.invuln = 0.0
-		await _sleep(0.35)
-		print("PROBE crash state=", main.state, " score=", main.score, " best=", main.best, " new_record=", main.new_record)
+		await _sleep(0.6)
+		_check("twoway_crash", main.state == STATE_CRASHED, "state=%d score=%d" % [main.state, main.score])
 	else:
-		print("PROBE crash skipped: no target")
-	await _sleep(3.6)
-	await _shot("06_crash")
+		_check("twoway_crash", false, "no target")
+	await _sleep(2.2)
+	_check("crash_overlay", hud.overlay == OV_CRASH)
+	await _shot("14_crash")
 
-	# --- restart ---
-	main._restart()
-	await _sleep(0.7)
-	print("PROBE restarted state=", main.state, " speed=", snappedf(main.player.get_speed_kmh(), 0.1), " score=", main.score, " cars=", main.traffic.active_count)
-	await _shot("07_restart")
-	print("PROBE done")
-	get_tree().quit()
+	# --- restart from crash overlay ---
+	_tap_btn("restart")
+	await _sleep(0.6)
+	_check("restart_button", main.state == STATE_PLAYING and main.score == 0 and hud.overlay == OV_NONE)
+	await _shot("15_restart_twoway")
+
+	# --- pause -> back to main menu ---
+	hud._layout()
+	_tap_rect((hud._rects["pause"] as Rect2).grow(4.0))
+	await _wait(4)
+	_tap_btn("menu")
+	await _wait(4)
+	_check("back_to_menu_button", main.state == STATE_MENU and hud.overlay == OV_MENU)
+	await _shot("16_menu_again")
+
+	# --- restore default settings in the menu ---
+	_tap_option("mode", 0)
+	_tap_option("speed", 1)
+	_tap_option("density", 1)
+	await _wait(3)
+
+	print("PROBE done fails=", _fail)
+	get_tree().quit(0 if _fail == 0 else 1)

@@ -1,14 +1,14 @@
 extends Node3D
 ## LayeKesh - main game controller.
 ## Builds the whole scene in code (environment, highway, player, traffic,
-## cameras, HUD, audio) and runs the game loop: input, scoring, collisions,
-## pause, crash and the saved record.
+## cameras, HUD, audio) and runs the game loop: main menu with settings,
+## input, scoring, collisions, pause, crash and the saved record.
 
-enum State { PLAYING, PAUSED, CRASHED }
+enum State { MENU, PLAYING, PAUSED, CRASHED }
 
 const SAVE_PATH := "user://layekesh_save.cfg"
 
-var state: int = State.PLAYING
+var state: int = State.MENU
 var score := 0
 var best := 0
 var best_at_start := 0
@@ -27,6 +27,11 @@ var hazard_blink := false
 var hazard_blink_time := 0.0
 var overtakes_count := 0
 var near_misses_count := 0
+
+# --- start-menu settings ---
+var traffic_two_way := false
+var traffic_speed_level := 1        # 0 low, 1 medium, 2 high
+var traffic_density_level := 1      # 0 low, 1 medium, 2 high
 
 var world_env: WorldEnvironment
 var env: Environment
@@ -60,7 +65,7 @@ func _ready() -> void:
 	player = PlayerCar.new()
 	player.name = "Player"
 	add_child(player)
-	player.build(GameConfig.PLAYER_CAR_COLOR)
+	player.build()
 	player.barrier_scraped.connect(_on_barrier_scraped)
 	lights_on = true
 
@@ -68,6 +73,7 @@ func _ready() -> void:
 	traffic.name = "Traffic"
 	add_child(traffic)
 	traffic.build()
+	traffic.configure(traffic_two_way, traffic_speed_level, traffic_density_level)
 	traffic.reset()
 
 	camera_rig = CameraRig.new()
@@ -86,14 +92,22 @@ func _ready() -> void:
 	hud.name = "HUD"
 	ui_layer.add_child(hud)
 	hud.best = best
+	hud.traffic_two_way = traffic_two_way
+	hud.speed_level = traffic_speed_level
+	hud.density_level = traffic_density_level
+	hud.start_pressed.connect(_start_game)
 	hud.pause_pressed.connect(_on_pause_pressed)
 	hud.resume_pressed.connect(_resume)
 	hud.restart_pressed.connect(_restart)
+	hud.menu_pressed.connect(_back_to_menu)
 	hud.camera_pressed.connect(_toggle_camera)
 	hud.lights_pressed.connect(_toggle_lights)
 	hud.hazard_pressed.connect(_toggle_hazard)
+	hud.option_changed.connect(_on_option_changed)
 
 	best_at_start = best
+	state = State.MENU
+	hud.show_menu()
 	_sync_hud()
 
 	if "--probe" in OS.get_cmdline_user_args():
@@ -202,6 +216,10 @@ func _process(delta: float) -> void:
 	delta = minf(delta, 0.05)
 	_handle_global_keys()
 	match state:
+		State.MENU:
+			hazard_blink = hazard_on and fmod(hazard_blink_time, 0.86) < 0.43
+			camera_rig.update_camera(delta, player.x, 0.0, false)
+			audio.update_engine(0.0, 0.0, 0.0, false)
 		State.PLAYING:
 			_process_playing(delta)
 		State.PAUSED:
@@ -224,8 +242,11 @@ func _handle_global_keys() -> void:
 			_toggle_lights()
 		if Input.is_action_just_pressed("toggle_hazard"):
 			_toggle_hazard()
-	if state != State.PLAYING and Input.is_action_just_pressed("restart"):
-		_restart()
+	if Input.is_action_just_pressed("restart"):
+		if state == State.MENU:
+			_start_game()
+		elif state != State.PLAYING:
+			_restart()
 
 
 func _process_playing(delta: float) -> void:
@@ -283,6 +304,9 @@ func _sync_hud() -> void:
 	hud.hazard_on = hazard_on
 	hud.hazard_blink = hazard_blink
 	hud.camera_mode = camera_mode
+	hud.traffic_two_way = traffic_two_way
+	hud.speed_level = traffic_speed_level
+	hud.density_level = traffic_density_level
 
 
 # --------------------------------------------------------------------------- #
@@ -294,10 +318,10 @@ func _check_collisions() -> void:
 	for car in traffic.pool:
 		if not car.active:
 			continue
-		if absf(car.z) > car.half_length + GameConfig.PLAYER_HALF_LENGTH - 0.35:
+		if absf(car.z) > car.half_length + player.half_length - 0.35:
 			continue
 		var dx := absf(car.x - player.x)
-		if dx > car.half_width + GameConfig.PLAYER_HALF_WIDTH - 0.16:
+		if dx > car.half_width + player.half_width - 0.16:
 			continue
 		var push_dir := signf(player.x - car.x)
 		if push_dir == 0.0:
@@ -418,7 +442,7 @@ func _resume() -> void:
 	audio.play_click()
 
 
-func _restart() -> void:
+func _start_game() -> void:
 	score = 0
 	distance_m = 0.0
 	combo = 0
@@ -437,6 +461,7 @@ func _restart() -> void:
 	player.reset()
 	player.set_lights(lights_on)
 	player.set_hazard(false)
+	traffic.configure(traffic_two_way, traffic_speed_level, traffic_density_level)
 	traffic.reset()
 	camera_rig.reset(player.x)
 	hud.reset_hud()
@@ -445,11 +470,58 @@ func _restart() -> void:
 	_sync_hud()
 
 
+func _restart() -> void:
+	_start_game()
+
+
+func _back_to_menu() -> void:
+	if state == State.PLAYING or state == State.MENU:
+		return
+	score = 0
+	distance_m = 0.0
+	combo = 0
+	combo_timer = 0.0
+	invuln = 0.0
+	crash_timer = 0.0
+	crash_shown = false
+	new_record = false
+	hazard_on = false
+	hazard_blink = false
+	best_at_start = best
+	player.reset()
+	player.set_lights(lights_on)
+	player.set_hazard(false)
+	traffic.configure(traffic_two_way, traffic_speed_level, traffic_density_level)
+	traffic.reset()
+	camera_rig.reset(player.x)
+	hud.show_menu()
+	state = State.MENU
+	audio.play_click()
+	_sync_hud()
+
+
+func _on_option_changed(group: String, value: int) -> void:
+	if state == State.PLAYING or state == State.CRASHED:
+		return
+	match group:
+		"mode":
+			traffic_two_way = value == 1
+		"speed":
+			traffic_speed_level = clampi(value, 0, 2)
+		"density":
+			traffic_density_level = clampi(value, 0, 2)
+	traffic.configure(traffic_two_way, traffic_speed_level, traffic_density_level)
+	traffic.reset()
+	_save_progress()
+	audio.play_click()
+	_sync_hud()
+
+
 func _toggle_camera() -> void:
 	if state != State.PLAYING:
 		return
 	camera_mode = camera_rig.toggle_mode()
-	hud.show_popup("نمای بالا" if camera_mode == 1 else "نمای پشت ماشین", Color(0.82, 0.92, 1.0), 0.8)
+	hud.show_popup(camera_rig.mode_name(), Color(0.82, 0.92, 1.0), 0.8)
 	audio.play_click()
 
 
@@ -478,6 +550,9 @@ func _load_save() -> void:
 	var cfg := ConfigFile.new()
 	if cfg.load(SAVE_PATH) == OK:
 		best = int(cfg.get_value("record", "best", 0))
+		traffic_two_way = bool(cfg.get_value("settings", "two_way", false))
+		traffic_speed_level = clampi(int(cfg.get_value("settings", "speed_level", 1)), 0, 2)
+		traffic_density_level = clampi(int(cfg.get_value("settings", "density_level", 1)), 0, 2)
 		best_at_start = best
 
 
@@ -485,10 +560,7 @@ func _save_progress() -> void:
 	var cfg := ConfigFile.new()
 	cfg.set_value("record", "best", best)
 	cfg.set_value("record", "last_score", score)
+	cfg.set_value("settings", "two_way", traffic_two_way)
+	cfg.set_value("settings", "speed_level", traffic_speed_level)
+	cfg.set_value("settings", "density_level", traffic_density_level)
 	cfg.save(SAVE_PATH)
-
-
-func set_player_car_color(color: Color) -> void:
-	## Public hook for a future colour picker: recolours the 405 body paint.
-	if player:
-		player.set_body_color(color)

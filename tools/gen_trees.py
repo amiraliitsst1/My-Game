@@ -13,7 +13,7 @@ import struct
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from gen_cars import MeshBuilder, add_loft, add_tube, add_beam  # noqa: E402
+from mesh_builder import MeshBuilder, add_loft, add_tube, add_beam  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "assets", "models")

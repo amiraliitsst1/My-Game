@@ -1,18 +1,22 @@
 class_name HUD
 extends Control
-## Fully custom-drawn Persian HUD + touch controls, modelled after the two
-## reference screenshots: record (top-left), speed / distance (top-right),
-## lights / hazard / camera / pause buttons, steering circles (bottom-left),
-## brake & gas pedals (bottom-right), plus pause and crash overlays.
+## Fully custom-drawn Persian HUD + touch controls + menus:
+## start menu with settings (traffic mode, traffic speed, traffic density),
+## controls help, pause / settings / controls / crash overlays, record,
+## speed / distance, gear, lights / hazard / camera / pause buttons,
+## steering circles (bottom-left) and brake & gas pedals (bottom-right).
 
+signal start_pressed
 signal pause_pressed
 signal resume_pressed
 signal restart_pressed
+signal menu_pressed
 signal camera_pressed
 signal lights_pressed
 signal hazard_pressed
+signal option_changed(group: String, value: int)
 
-enum Overlay { NONE, PAUSE, CRASH }
+enum Overlay { NONE, MENU, SETTINGS, CONTROLS, PAUSE, CRASH }
 
 const GREEN := Color(0.30, 1.0, 0.47)
 const ORANGE := Color(1.0, 0.60, 0.20)
@@ -22,6 +26,17 @@ const YELLOW := Color(1.0, 0.85, 0.28)
 const WHITE_SOFT := Color(1, 1, 1, 0.93)
 const PILL_BG := Color(0.06, 0.08, 0.11, 0.82)
 const PILL_BORDER := Color(1, 1, 1, 0.26)
+
+const OPTION_LABELS := {
+	"mode": ["یک‌طرفه", "دوطرفه"],
+	"speed": ["کم", "متوسط", "زیاد"],
+	"density": ["کم", "متوسط", "زیاد"],
+}
+const OPTION_TITLES := {
+	"mode": "حالت ترافیک",
+	"speed": "سرعت ترافیک",
+	"density": "میزان ترافیک",
+}
 
 # --- data mirrored from main ---
 var score := 0
@@ -38,6 +53,12 @@ var overlay_score := 0
 var overlay_best := 0
 var overlay_new_record := false
 
+# --- settings (selected by the player before / during the game) ---
+var traffic_two_way := false
+var speed_level := 1
+var density_level := 1
+var _return_overlay := Overlay.MENU
+
 # --- fonts ---
 var f_reg: Font
 var f_med: Font
@@ -50,6 +71,8 @@ var _pad_centers: Dictionary = {}
 var _pad_radius := 64.0
 var _rects: Dictionary = {}
 var _overlay_buttons: Dictionary = {}
+var _overlay_panel := Rect2()
+var _option_rows: Array = []
 
 # --- input state ---
 var _pad_pressed := {"left": false, "right": false, "brake": false, "gas": false}
@@ -97,8 +120,28 @@ func is_pad_pressed(pad_name: String) -> bool:
 	return bool(_pad_pressed.get(pad_name, false))
 
 
+func show_menu() -> void:
+	overlay = Overlay.MENU
+	_release_all()
+
+
+func show_settings() -> void:
+	if overlay == Overlay.PAUSE or overlay == Overlay.MENU:
+		_return_overlay = overlay
+	overlay = Overlay.SETTINGS
+	_release_all()
+
+
+func show_controls() -> void:
+	if overlay == Overlay.PAUSE or overlay == Overlay.MENU:
+		_return_overlay = overlay
+	overlay = Overlay.CONTROLS
+	_release_all()
+
+
 func show_pause(p_score: int, p_best: int) -> void:
 	overlay = Overlay.PAUSE
+	_return_overlay = Overlay.PAUSE
 	overlay_score = p_score
 	overlay_best = p_best
 	_release_all()
@@ -169,17 +212,99 @@ func _layout() -> void:
 		"lights": Rect2(w - 276.0 * s, 12.0 * s, 74.0 * s, 58.0 * s),
 	}
 	_overlay_buttons.clear()
-	if overlay != Overlay.NONE:
-		var bw := 300.0 * s
-		var bh := 60.0 * s
-		var cx := (w - bw) * 0.5
-		if overlay == Overlay.PAUSE:
-			var top := h * 0.5 - 6.0 * s
-			_overlay_buttons["resume"] = Rect2(cx, top, bw, bh)
-			_overlay_buttons["restart"] = Rect2(cx, top + bh + 16.0 * s, bw, bh)
-		else:
-			var top2 := h * 0.5 + 52.0 * s
-			_overlay_buttons["restart"] = Rect2(cx, top2, bw, bh)
+	_option_rows.clear()
+	_overlay_panel = Rect2()
+	if overlay == Overlay.NONE:
+		return
+
+	var pw := 640.0 * s
+	var ph := 460.0 * s
+	match overlay:
+		Overlay.MENU:
+			pw = 640.0 * s
+			ph = 566.0 * s
+		Overlay.PAUSE:
+			pw = 520.0 * s
+			ph = 470.0 * s
+		Overlay.CRASH:
+			pw = 520.0 * s
+			ph = 410.0 * s
+		Overlay.SETTINGS:
+			pw = 640.0 * s
+			ph = 424.0 * s
+		Overlay.CONTROLS:
+			pw = 660.0 * s
+			ph = 474.0 * s
+	var panel := Rect2((w - pw) * 0.5, maxf(0.0, (h - ph) * 0.5), pw, ph)
+	_overlay_panel = panel
+	var cx := panel.position.x
+	var top := panel.position.y
+	var btn_w := 360.0 * s
+	var btn_x := cx + (pw - btn_w) * 0.5
+
+	match overlay:
+		Overlay.MENU:
+			_overlay_buttons["start"] = Rect2(btn_x, top + 372.0 * s, btn_w, 62.0 * s)
+			_overlay_buttons["controls"] = Rect2(btn_x, top + 452.0 * s, btn_w, 56.0 * s)
+			_build_option_rows(panel, [top + 112.0 * s, top + 186.0 * s, top + 260.0 * s])
+		Overlay.SETTINGS:
+			_build_option_rows(panel, [top + 104.0 * s, top + 172.0 * s, top + 240.0 * s])
+			_overlay_buttons["back"] = Rect2(btn_x, top + 330.0 * s, btn_w, 56.0 * s)
+		Overlay.CONTROLS:
+			_overlay_buttons["back"] = Rect2(btn_x, top + 382.0 * s, btn_w, 56.0 * s)
+		Overlay.PAUSE:
+			_overlay_buttons["resume"] = Rect2(btn_x, top + 168.0 * s, btn_w, 54.0 * s)
+			_overlay_buttons["restart"] = Rect2(btn_x, top + 230.0 * s, btn_w, 54.0 * s)
+			_overlay_buttons["settings"] = Rect2(btn_x, top + 292.0 * s, btn_w, 54.0 * s)
+			_overlay_buttons["menu"] = Rect2(btn_x, top + 354.0 * s, btn_w, 54.0 * s)
+		Overlay.CRASH:
+			_overlay_buttons["restart"] = Rect2(btn_x, top + 236.0 * s, btn_w, 56.0 * s)
+			_overlay_buttons["menu"] = Rect2(btn_x, top + 302.0 * s, btn_w, 56.0 * s)
+
+
+func _build_option_rows(panel: Rect2, ys: Array) -> void:
+	var s := _s
+	var groups := ["mode", "speed", "density"]
+	for i in groups.size():
+		var group: String = groups[i]
+		var labels: Array = OPTION_LABELS[group]
+		var n := labels.size()
+		var y: float = ys[i]
+		var x0 := panel.position.x + 34.0 * s
+		var label_w := 170.0 * s
+		var x1 := panel.position.x + panel.size.x - 34.0 * s - label_w - 14.0 * s
+		var gap := 10.0 * s
+		var cw := (x1 - x0 - gap * float(n - 1)) / float(n)
+		var chips: Array = []
+		for k in n:
+			chips.append(Rect2(x0 + k * (cw + gap), y, cw, 52.0 * s))
+		_option_rows.append({
+			"group": group,
+			"chips": chips,
+			"label_rect": Rect2(panel.position.x + panel.size.x - 34.0 * s - label_w, y, label_w, 52.0 * s),
+		})
+
+
+func _option_value(group: String) -> int:
+	match group:
+		"mode":
+			return 1 if traffic_two_way else 0
+		"speed":
+			return speed_level
+		"density":
+			return density_level
+	return 0
+
+
+func _select_option(group: String, value: int) -> void:
+	match group:
+		"mode":
+			traffic_two_way = value == 1
+		"speed":
+			speed_level = clampi(value, 0, 2)
+		"density":
+			density_level = clampi(value, 0, 2)
+	option_changed.emit(group, value)
 
 
 func _input(event: InputEvent) -> void:
@@ -205,9 +330,14 @@ func _input(event: InputEvent) -> void:
 func _pointer_down(id: String, pos: Vector2) -> void:
 	_layout()
 	if overlay != Overlay.NONE:
+		for row in _option_rows:
+			var chips: Array = row["chips"]
+			for k in chips.size():
+				if (chips[k] as Rect2).has_point(pos):
+					_select_option(str(row["group"]), k)
+					return
 		for btn_id in _overlay_buttons.keys():
 			if (_overlay_buttons[btn_id] as Rect2).has_point(pos):
-				_pointer_map[id] = {"type": "overlay", "id": btn_id}
 				_emit_action(btn_id)
 				return
 		return
@@ -224,7 +354,6 @@ func _pointer_down(id: String, pos: Vector2) -> void:
 			return
 	for btn_id in ["pause", "camera", "lights", "hazard"]:
 		if (_rects[btn_id] as Rect2).has_point(pos):
-			_pointer_map[id] = {"type": "button", "id": btn_id}
 			_emit_action(btn_id)
 			return
 
@@ -256,18 +385,29 @@ func _pointer_drag(id: String, pos: Vector2) -> void:
 
 func _emit_action(btn_id: String) -> void:
 	match btn_id:
+		"start":
+			start_pressed.emit()
 		"pause":
 			pause_pressed.emit()
 		"resume":
 			resume_pressed.emit()
 		"restart":
 			restart_pressed.emit()
+		"menu":
+			menu_pressed.emit()
 		"camera":
 			camera_pressed.emit()
 		"lights":
 			lights_pressed.emit()
 		"hazard":
 			hazard_pressed.emit()
+		"settings":
+			show_settings()
+		"controls":
+			show_controls()
+		"back":
+			overlay = _return_overlay
+			_release_all()
 
 
 # --------------------------------------------------------------------------- #
@@ -398,16 +538,10 @@ func _pedal(rect: Rect2, pressed: bool, grooves: int, caption: String, vertical:
 	var inner := rect.grow(-16.0 * s)
 	inner.position.y += 13.0 * s
 	inner.size.y -= 15.0 * s
-	if vertical:
-		for i in grooves:
-			var t := (i + 0.5) / grooves
-			var y := inner.position.y + inner.size.y * t
-			draw_line(Vector2(inner.position.x, y), Vector2(inner.position.x + inner.size.x, y), gcol, gw, true)
-	else:
-		for i in grooves:
-			var t := (i + 0.5) / grooves
-			var y := inner.position.y + inner.size.y * t
-			draw_line(Vector2(inner.position.x, y), Vector2(inner.position.x + inner.size.x, y), gcol, gw, true)
+	for i in grooves:
+		var t := (i + 0.5) / grooves
+		var y := inner.position.y + inner.size.y * t
+		draw_line(Vector2(inner.position.x, y), Vector2(inner.position.x + inner.size.x, y), gcol, gw, true)
 	var cap_rect := Rect2(rect.position.x, rect.position.y + 3.0 * s, rect.size.x, 22.0 * s)
 	_text(f_bold, cap_rect, caption, 14.0 * s, Color(0.12, 0.15, 0.2, 0.82 if pressed else 0.68))
 
@@ -419,12 +553,13 @@ func _draw() -> void:
 	_layout()
 	if size.x < 2.0:
 		return
-	_draw_top_hud()
-	_draw_controls()
-	if _popup_t > 0.0:
-		_draw_popup()
-	if _hint_time < 8.0 and not _hint_hidden and overlay == Overlay.NONE:
-		_draw_hint()
+	if overlay == Overlay.NONE or overlay == Overlay.PAUSE or overlay == Overlay.CRASH:
+		_draw_top_hud()
+		_draw_controls()
+		if _popup_t > 0.0:
+			_draw_popup()
+		if _hint_time < 8.0 and not _hint_hidden and overlay == Overlay.NONE:
+			_draw_hint()
 	if overlay != Overlay.NONE:
 		_draw_overlay()
 
@@ -468,6 +603,10 @@ func _draw_top_hud() -> void:
 	_round_icon_bg(pause_c, 26.0 * s, false)
 	_icon_pause(pause_c + Vector2(0, -2.0 * s), 28.0 * s)
 	_text(f_med, Rect2(pause_c.x - 34.0 * s, pause_c.y + 14.0 * s, 68.0 * s, 16.0 * s), "توقف", 11.0 * s, Color(0.9, 0.93, 0.97, 0.8))
+
+	# --- small camera mode label at the top centre ---
+	draw_style_box(_sb(Color(0.06, 0.08, 0.11, 0.55), 9.0 * s, Color(1, 1, 1, 0.14), int(1.0 * s)), Rect2(w * 0.5 - 110.0 * s, 12.0 * s, 220.0 * s, 32.0 * s))
+	_text(f_med, Rect2(w * 0.5 - 110.0 * s, 12.0 * s, 220.0 * s, 32.0 * s), CameraRig.MODE_NAMES[clampi(camera_mode, 0, 2)], 16.0 * s, Color(0.86, 0.92, 0.97, 0.9), HORIZONTAL_ALIGNMENT_CENTER)
 
 	# --- lights & hazard buttons ---
 	for btn_id in ["hazard", "lights"]:
@@ -526,41 +665,96 @@ func _draw_hint() -> void:
 	_text_bold(f_bold, rect, "گاز را نگه دار؛ نزدیک از کنار ماشین‌ها لایی بکش!", 19.0 * s, Color(1, 1, 1, 0.95 * a), HORIZONTAL_ALIGNMENT_CENTER, Color(0.02, 0.03, 0.05, 0.75 * a))
 
 
+# --------------------------------------------------------------------------- #
+#  Overlays: menu, settings, controls, pause, crash
+# --------------------------------------------------------------------------- #
 func _draw_overlay() -> void:
 	var w := size.x
 	var h := size.y
 	var s := _s
-	draw_rect(Rect2(0, 0, w, h), Color(0.015, 0.025, 0.045, 0.66))
-	var pw := 500.0 * s
-	var ph := 360.0 * s if overlay == Overlay.PAUSE else 410.0 * s
-	var panel := Rect2((w - pw) * 0.5, (h - ph) * 0.5, pw, ph)
+	var dim := 0.56 if overlay == Overlay.MENU else 0.66
+	draw_rect(Rect2(0, 0, w, h), Color(0.015, 0.025, 0.045, dim))
+	var panel := _overlay_panel
 	draw_style_box(_sb(Color(0.06, 0.08, 0.11, 0.96), 22.0 * s, Color(1, 1, 1, 0.16), int(2.0 * s)), panel)
 	var cx := panel.position.x
 	var top := panel.position.y
+	var pw := panel.size.x
+	var px := cx + 34.0 * s
+	var inner_w := pw - 68.0 * s
 
-	if overlay == Overlay.PAUSE:
-		_text(f_black, Rect2(cx, top + 28.0 * s, pw, 56.0 * s), "بازی متوقف شد", 40.0 * s, WHITE_SOFT)
-		_text(f_med, Rect2(cx, top + 96.0 * s, pw, 34.0 * s), "امتیاز: " + GameConfig.to_persian_digits(overlay_score), 24.0 * s, GREEN)
-		_text(f_med, Rect2(cx, top + 132.0 * s, pw, 30.0 * s), "رکورد: " + GameConfig.to_persian_digits(overlay_best), 20.0 * s, Color(0.85, 0.9, 0.95, 0.85))
-		_draw_overlay_button("resume", "ادامه بازی", Color(0.12, 0.36, 0.28, 0.96))
-		_draw_overlay_button("restart", "شروع دوباره", Color(0.16, 0.22, 0.32, 0.96))
-	else:
-		_text(f_black, Rect2(cx, top + 24.0 * s, pw, 60.0 * s), "تصادف!", 46.0 * s, RED)
-		_text(f_med, Rect2(cx, top + 94.0 * s, pw, 40.0 * s), "امتیاز شما: " + GameConfig.to_persian_digits(overlay_score), 28.0 * s, WHITE_SOFT)
-		_text(f_med, Rect2(cx, top + 134.0 * s, pw, 32.0 * s), "رکورد: " + GameConfig.to_persian_digits(overlay_best), 22.0 * s, GREEN)
-		if overlay_new_record:
-			var badge := Rect2(cx + pw * 0.5 - 90.0 * s, top + 172.0 * s, 180.0 * s, 36.0 * s)
-			draw_style_box(_sb(Color(0.95, 0.72, 0.15, 0.95), 18.0 * s), badge)
-			_text(f_black, badge, "رکورد جدید!", 20.0 * s, Color(0.1, 0.08, 0.02))
-		else:
-			_text(f_reg, Rect2(cx, top + 170.0 * s, pw, 34.0 * s), "با سرعت کم‌تر از کنار ماشین‌ها رد شو تا فقط برخورد کوچک شود.", 16.0 * s, Color(0.8, 0.86, 0.92, 0.8))
-		_draw_overlay_button("restart", "شروع دوباره", Color(0.16, 0.32, 0.52, 0.96))
+	match overlay:
+		Overlay.MENU:
+			_text_bold(f_black, Rect2(cx, top + 26.0 * s, pw, 66.0 * s), "لایی‌کش", 54.0 * s, GREEN, HORIZONTAL_ALIGNMENT_CENTER, Color(0.02, 0.03, 0.05, 0.9))
+			_text(f_med, Rect2(cx, top + 82.0 * s, pw, 26.0 * s), "رانندگی و لایی‌کشی سه‌بعدی", 19.0 * s, Color(0.82, 0.88, 0.94, 0.88))
+			_draw_option_rows()
+			_draw_overlay_button("start", "شروع بازی", Color(0.12, 0.42, 0.30, 0.98), 28.0 * s)
+			_draw_overlay_button("controls", "کنترل‌ها", Color(0.16, 0.22, 0.32, 0.96), 22.0 * s)
+			_text(f_reg, Rect2(px, top + 520.0 * s, inner_w, 28.0 * s), "رکورد فعلی: " + GameConfig.to_persian_digits(best), 17.0 * s, Color(0.8, 0.86, 0.92, 0.8))
+		Overlay.SETTINGS:
+			_text_bold(f_black, Rect2(cx, top + 22.0 * s, pw, 60.0 * s), "تنظیمات", 42.0 * s, WHITE_SOFT, HORIZONTAL_ALIGNMENT_CENTER, Color(0.02, 0.03, 0.05, 0.9))
+			_draw_option_rows()
+			_draw_overlay_button("back", "بازگشت", Color(0.16, 0.22, 0.32, 0.96), 23.0 * s)
+		Overlay.CONTROLS:
+			_text_bold(f_black, Rect2(cx, top + 22.0 * s, pw, 58.0 * s), "کنترل‌ها", 42.0 * s, WHITE_SOFT, HORIZONTAL_ALIGNMENT_CENTER, Color(0.02, 0.03, 0.05, 0.9))
+			var lines := [
+				"گاز و ترمز: دکمه‌های پایین سمت راست",
+				"فرمان چپ و راست: دکمه‌های پایین سمت چپ",
+				"تغییر دوربین: دکمه دوربین در بالای صفحه",
+				"چراغ و راهنما: دکمه‌های بالای صفحه",
+				"توقف بازی: دکمه توقف در بالای صفحه",
+				"صفحه‌کلید: W/S یا ↑/↓ گاز و ترمز، A/D یا ←/→ فرمان",
+				"C دوربین، L چراغ، H راهنما، P یا Esc توقف، R شروع دوباره",
+			]
+			for i in lines.size():
+				_text(f_med, Rect2(px, top + 86.0 * s + i * 38.0 * s, inner_w, 34.0 * s), lines[i], 17.0 * s, Color(0.9, 0.93, 0.97, 0.95), HORIZONTAL_ALIGNMENT_RIGHT)
+			_draw_overlay_button("back", "بازگشت", Color(0.16, 0.22, 0.32, 0.96), 23.0 * s)
+		Overlay.PAUSE:
+			_text_bold(f_black, Rect2(cx, top + 22.0 * s, pw, 56.0 * s), "بازی متوقف شد", 38.0 * s, WHITE_SOFT, HORIZONTAL_ALIGNMENT_CENTER, Color(0.02, 0.03, 0.05, 0.9))
+			_text(f_med, Rect2(cx, top + 82.0 * s, pw, 34.0 * s), "امتیاز: " + GameConfig.to_persian_digits(overlay_score), 24.0 * s, GREEN)
+			_text(f_med, Rect2(cx, top + 116.0 * s, pw, 30.0 * s), "رکورد: " + GameConfig.to_persian_digits(overlay_best), 20.0 * s, Color(0.85, 0.9, 0.95, 0.85))
+			_draw_overlay_button("resume", "ادامه بازی", Color(0.12, 0.36, 0.28, 0.96), 23.0 * s)
+			_draw_overlay_button("restart", "شروع مجدد", Color(0.16, 0.32, 0.52, 0.96), 23.0 * s)
+			_draw_overlay_button("settings", "تنظیمات", Color(0.16, 0.22, 0.32, 0.96), 23.0 * s)
+			_draw_overlay_button("menu", "بازگشت به منوی اصلی", Color(0.34, 0.16, 0.16, 0.96), 23.0 * s)
+			_text(f_med, Rect2(cx, top + 418.0 * s, pw, 26.0 * s), "ترافیک: %s  |  سرعت: %s  |  تراکم: %s" % [OPTION_LABELS["mode"][1 if traffic_two_way else 0], OPTION_LABELS["speed"][speed_level], OPTION_LABELS["density"][density_level]], 15.0 * s, Color(0.78, 0.84, 0.9, 0.8))
+		Overlay.CRASH:
+			_text_bold(f_black, Rect2(cx, top + 20.0 * s, pw, 60.0 * s), "تصادف!", 46.0 * s, RED, HORIZONTAL_ALIGNMENT_CENTER, Color(0.02, 0.03, 0.05, 0.9))
+			_text(f_med, Rect2(cx, top + 86.0 * s, pw, 40.0 * s), "امتیاز شما: " + GameConfig.to_persian_digits(overlay_score), 28.0 * s, WHITE_SOFT)
+			_text(f_med, Rect2(cx, top + 126.0 * s, pw, 32.0 * s), "رکورد: " + GameConfig.to_persian_digits(overlay_best), 22.0 * s, GREEN)
+			if overlay_new_record:
+				var badge := Rect2(cx + pw * 0.5 - 90.0 * s, top + 166.0 * s, 180.0 * s, 36.0 * s)
+				draw_style_box(_sb(Color(0.95, 0.72, 0.15, 0.95), 18.0 * s), badge)
+				_text(f_black, badge, "رکورد جدید!", 20.0 * s, Color(0.1, 0.08, 0.02))
+			else:
+				_text(f_reg, Rect2(cx, top + 168.0 * s, pw, 30.0 * s), "از کنار ماشین‌ها با فاصله رد شو تا فقط برخورد کوچک شود.", 15.0 * s, Color(0.8, 0.86, 0.92, 0.8))
+			_draw_overlay_button("restart", "شروع دوباره", Color(0.16, 0.32, 0.52, 0.96), 24.0 * s)
+			_draw_overlay_button("menu", "بازگشت به منوی اصلی", Color(0.34, 0.16, 0.16, 0.96), 24.0 * s)
 
 
-func _draw_overlay_button(btn_id: String, label: String, bg: Color) -> void:
+func _draw_option_rows() -> void:
+	var s := _s
+	for row in _option_rows:
+		var group: String = row["group"]
+		var labels: Array = OPTION_LABELS[group]
+		var selected := _option_value(group)
+		var label_rect: Rect2 = row["label_rect"]
+		_text(f_bold, label_rect, OPTION_TITLES[group], 20.0 * s, Color(0.92, 0.95, 0.98, 0.95), HORIZONTAL_ALIGNMENT_RIGHT)
+		var chips: Array = row["chips"]
+		for k in chips.size():
+			var r: Rect2 = chips[k]
+			var is_sel := k == selected
+			var bg := Color(0.10, 0.38, 0.28, 0.96) if is_sel else Color(0.12, 0.15, 0.20, 0.9)
+			var border := Color(0.36, 0.95, 0.64, 0.75) if is_sel else Color(1, 1, 1, 0.18)
+			draw_style_box(_sb(bg, 12.0 * s, border, int(2.0 * s)), r)
+			_text(f_bold if is_sel else f_med, r, labels[k], 20.0 * s, WHITE_SOFT if is_sel else Color(0.86, 0.9, 0.95, 0.88))
+
+
+func _draw_overlay_button(btn_id: String, label: String, bg: Color, fsize: float = -1.0) -> void:
 	if not _overlay_buttons.has(btn_id):
 		return
 	var s := _s
+	if fsize < 0.0:
+		fsize = 24.0 * s
 	var r: Rect2 = _overlay_buttons[btn_id]
 	draw_style_box(_sb(bg, 14.0 * s, Color(1, 1, 1, 0.22), int(1.6 * s)), r)
-	_text(f_bold, r, label, 24.0 * s, WHITE_SOFT)
+	_text(f_bold, r, label, fsize, WHITE_SOFT)
