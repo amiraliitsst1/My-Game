@@ -1,0 +1,11 @@
+# Godot 4 caches and build output
+.godot/
+build/
+*.tmp
+export_credentials.cfg
+__pycache__/
+*.pyc
+
+# Local editor / OS noise
+.DS_Store
+Thumbs.db
