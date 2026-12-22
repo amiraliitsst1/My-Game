@@ -1,5 +1,6 @@
 extends Node3D
-## Development-only model preview. Not used by the game.
+## Development-only model preview for the three user car models in
+## assets/cars/. Not used by the game.
 ## Run:  godot --path . res://tools/model_viewer.tscn -- --shots=/tmp/shots
 
 var shot_dir := "/tmp/shots"
@@ -34,7 +35,7 @@ func _ready() -> void:
 
 	var ground := MeshInstance3D.new()
 	var plane := PlaneMesh.new()
-	plane.size = Vector2(80, 80)
+	plane.size = Vector2(30, 30)
 	ground.mesh = plane
 	var gm := StandardMaterial3D.new()
 	gm.albedo_color = Color(0.42, 0.44, 0.45)
@@ -42,67 +43,49 @@ func _ready() -> void:
 	ground.material_override = gm
 	add_child(ground)
 
-	var mats := CarMaterials.new()
-	mats.apply(ground)
-
-	# --- hero car ---
-	var car: Node3D = load("res://assets/models/peugeot405.gltf").instantiate()
-	add_child(car)
-	mats.apply(car)
-	_dump(car, 0)
-	await _shots(car, "hero", [
-		["rear", Vector3(0.0, 2.2, 6.2), Vector3(0, 0.9, -4)],
-		["rear34", Vector3(3.2, 1.7, 5.0), Vector3(0, 0.75, 0)],
-		["side", Vector3(6.5, 1.3, 0.0), Vector3(0, 0.7, 0)],
-		["front34", Vector3(-3.4, 1.5, -5.2), Vector3(0, 0.7, 0)],
-		["top", Vector3(0.0, 9.0, 5.0), Vector3(0, 0.7, 0)],
-	])
-	car.queue_free()
-	await get_tree().process_frame
-
-	for model in ["pride", "pars", "samand", "p206", "suv", "sedan"]:
-		var c: Node3D = load("res://assets/models/%s.gltf" % model).instantiate()
-		add_child(c)
-		mats.apply(c)
-		await _shots(c, model, [
-			["rear34", Vector3(3.4, 1.9, 5.4), Vector3(0, 0.75, 0)],
-			["front34", Vector3(-3.4, 1.6, -5.4), Vector3(0, 0.7, 0)],
+	for idx in [1, 2, 3]:
+		var name := "car%d" % idx
+		var car: Node3D = load("res://assets/cars/%s.glb" % name).instantiate()
+		add_child(car)
+		var bounds := _bounds(car)
+		car.position.y = -bounds.position.y
+		bounds.position.y = 0.0
+		print("VIEW %s root_children=%s AABB pos=%s size=%s" % [name, str(car.get_children()), str(bounds.position), str(bounds.size)])
+		_dump(car, 0)
+		await _shots(car, name, bounds, [
+			["minusZ", Vector3(0.0, bounds.size.y * 0.9, -bounds.size.z * 2.2)],
+			["plusZ", Vector3(0.0, bounds.size.y * 0.9, bounds.size.z * 2.2)],
+			["plusX", Vector3(bounds.size.x * 2.2, bounds.size.y * 0.9, 0.0)],
+			["plusXZ34", Vector3(bounds.size.x * 1.6, bounds.size.y * 1.2, bounds.size.z * 1.6)],
+			["minusXZ34", Vector3(-bounds.size.x * 1.6, bounds.size.y * 1.2, -bounds.size.z * 1.6)],
+			["top", Vector3(0.0, maxf(bounds.size.x, bounds.size.z) * 1.8, 0.01)],
 		])
-		c.queue_free()
+		car.queue_free()
 		await get_tree().process_frame
-
-	# --- trees cluster ---
-	var trees: Node3D = load("res://assets/models/trees_a.gltf").instantiate()
-	add_child(trees)
-	mats.apply(trees)
-	var cam2 := Camera3D.new()
-	add_child(cam2)
-	cam2.fov = 55
-	cam2.position = Vector3(4.5, 3.0, 44.0)
-	cam2.look_at(Vector3(16.0, 5.0, 26.0), Vector3.UP)
-	for i in 6:
-		await get_tree().process_frame
-	get_viewport().get_texture().get_image().save_png(shot_dir + "/trees.png")
-	print("trees shot saved")
-	trees.queue_free()
-	await get_tree().process_frame
-
-	# --- all traffic cars in a line ---
-	var line := Node3D.new()
-	add_child(line)
-	var idx := 0
-	for model in ["pride", "pars", "samand", "p206", "suv", "sedan"]:
-		var c: Node3D = load("res://assets/models/%s.gltf" % model).instantiate()
-		c.position = Vector3((idx - 2.5) * 2.6, 0, 0)
-		line.add_child(c)
-		mats.apply(c)
-		idx += 1
-	for i in 6:
-		await get_tree().process_frame
-	get_viewport().get_texture().get_image().save_png(shot_dir + "/traffic_line.png")
-	print("line shot saved")
 
 	get_tree().quit()
+
+
+func _bounds(root: Node3D) -> AABB:
+	var out := AABB()
+	var first := true
+	for mi in _meshes(root):
+		var ab: AABB = mi.global_transform * mi.get_aabb()
+		if first:
+			out = ab
+			first = false
+		else:
+			out = out.merge(ab)
+	return out
+
+
+func _meshes(node: Node) -> Array[MeshInstance3D]:
+	var out: Array[MeshInstance3D] = []
+	if node is MeshInstance3D:
+		out.append(node)
+	for ch in node.get_children():
+		out.append_array(_meshes(ch))
+	return out
 
 
 func _dump(node: Node, depth: int) -> void:
@@ -110,11 +93,22 @@ func _dump(node: Node, depth: int) -> void:
 	if node is MeshInstance3D:
 		var mi := node as MeshInstance3D
 		var names: Array[String] = []
-		for i in mi.mesh.get_surface_count():
-			var m := mi.mesh.surface_get_material(i)
-			names.append(str(m.resource_name) if m != null else "null")
-		extra = " surfaces=" + str(names)
-	print("  ".repeat(depth) + node.name + " [" + node.get_class() + "]" + extra)
+		var tex := 0
+		if mi.mesh != null:
+			for i in mi.mesh.get_surface_count():
+				var m := mi.mesh.surface_get_material(i)
+				if m is StandardMaterial3D:
+					names.append(str(m.resource_name))
+					if (m as StandardMaterial3D).albedo_texture != null:
+						tex += 1
+				else:
+					names.append(str(m.resource_name) if m != null else "null")
+		var ab := mi.global_transform * mi.get_aabb()
+		extra = " ctr=%s size=%s mats=%s tex=%d" % [str(ab.get_center().snapped(Vector3(0.01, 0.01, 0.01))), str(ab.size.snapped(Vector3(0.01, 0.01, 0.01))), str(names), tex]
+		if depth > 2:
+			print("  ".repeat(depth) + node.name + extra)
+	elif depth > 0:
+		print("  ".repeat(depth) + node.name)
 	for ch in node.get_children():
 		_dump(ch, depth + 1)
 
@@ -122,16 +116,17 @@ func _dump(node: Node, depth: int) -> void:
 var cam: Camera3D
 
 
-func _shots(_target: Node3D, prefix: String, shots: Array) -> void:
+func _shots(target: Node3D, prefix: String, bounds: AABB, shots: Array) -> void:
 	if cam == null:
 		cam = Camera3D.new()
-		cam.fov = 45.0
+		cam.fov = 40.0
 		add_child(cam)
 		cam.current = true
+	var center := bounds.get_center()
 	for s in shots:
-		cam.position = s[1]
-		cam.look_at(s[2], Vector3.UP)
-		for i in 4:
+		cam.position = center + (s[1] as Vector3)
+		cam.look_at(center, Vector3.UP if s[0] != "top" else Vector3(0, 0, -1))
+		for i in 6:
 			await get_tree().process_frame
 		get_viewport().get_texture().get_image().save_png("%s/%s_%s.png" % [shot_dir, prefix, s[0]])
-		print("saved ", prefix, " ", s[0])
+		print("VIEW saved ", prefix, " ", s[0])
