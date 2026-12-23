@@ -1,6 +1,8 @@
 # Godot 4 caches and build output
 .godot/
-build/
+build/*
+!build/LayeKesh.apk
+*.idsig
 *.tmp
 export_credentials.cfg
 __pycache__/
