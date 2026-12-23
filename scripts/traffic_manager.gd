@@ -15,6 +15,7 @@ var density_level := 1
 var _spawn_timer := 0.5
 var _built := false
 var _speed_paces: Array[float] = [24.0, 20.0]     # signed m/s per lane
+var _lanes: Array[float] = GameConfig.TRAFFIC_LANES
 
 
 func configure(p_two_way: bool, p_speed_level: int, p_density_level: int) -> void:
@@ -24,8 +25,9 @@ func configure(p_two_way: bool, p_speed_level: int, p_density_level: int) -> voi
 	var table: Array[float] = GameConfig.TRAFFIC_SPEED_TWOWAY_KMH if two_way else GameConfig.TRAFFIC_SPEED_ONEWAY_KMH
 	var scale: float = GameConfig.TRAFFIC_SPEED_SCALE[speed_level]
 	var dir := -1.0 if two_way else 1.0
+	_lanes = GameConfig.TRAFFIC_LANES_TWOWAY if two_way else GameConfig.TRAFFIC_LANES
 	_speed_paces.clear()
-	for lane in GameConfig.TRAFFIC_LANES.size():
+	for lane in _lanes.size():
 		_speed_paces.append(dir * table[lane] / 3.6 * scale)
 
 
@@ -54,9 +56,9 @@ func reset() -> void:
 		car.deactivate()
 	active_count = 0
 	_spawn_timer = 0.6
-	var lanes_n := GameConfig.TRAFFIC_LANES.size()
-	# Pre-fill the road ahead with spaced traffic, always leaving the player
-	# lane (right lane, x = 9.0) free.
+	var lanes_n := _lanes.size()
+	# Pre-fill the road ahead with spaced traffic, always leaving the player's
+	# carriageway (right side of the road) free in two-way mode.
 	var band_count: int = GameConfig.TRAFFIC_DENSITY_PREFILL[density_level]
 	for b in band_count:
 		var band_z := -58.0 - b * 33.0
@@ -113,8 +115,8 @@ func _spawn_in_lane(lane: int, z_pos: float) -> TrafficCar:
 	var pace: float = _speed_paces[lane]
 	var spread := randf_range(0.92, 1.08) if two_way else randf_range(0.86, 1.14)
 	var signed_speed := pace * spread
-	car.respawn(lane, GameConfig.TRAFFIC_LANES[lane] + randf_range(-0.18, 0.18), z_pos,
-		signed_speed, two_way, GameConfig.TRAFFIC_LANES)
+	car.respawn(lane, _lanes[lane] + randf_range(-0.18, 0.18), z_pos,
+		signed_speed, two_way, _lanes)
 	return car
 
 
@@ -122,7 +124,7 @@ func _try_spawn() -> bool:
 	var max_gap := 0.0
 	var attempts := 10
 	for attempt in attempts:
-		var lane := randi() % GameConfig.TRAFFIC_LANES.size()
+		var lane := randi() % _lanes.size()
 		var z_pos := SPAWN_Z - randf_range(0.0, 18.0)
 		var min_gap := 24.0 if two_way else 20.0
 		if not _lane_gap_free(lane, z_pos, min_gap):
@@ -189,7 +191,7 @@ func _ai_think(car: TrafficCar) -> void:
 
 
 func _lane_change_safe(car: TrafficCar, cand_lane: int) -> bool:
-	var lx: float = GameConfig.TRAFFIC_LANES[cand_lane]
+	var lx: float = _lanes[cand_lane]
 	for other in pool:
 		if other == car or not other.active:
 			continue

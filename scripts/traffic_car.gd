@@ -100,7 +100,7 @@ func update_car(delta: float, player_speed: float) -> void:
 		position = Vector3(x, 0.0, z)
 		rotation.y = yaw + (PI if oncoming else 0.0)
 		if model:
-			model.spin_wheels(speed * delta)
+			model.spin_wheels(absf(speed) * delta)
 		return
 
 	# Cruise / lane change
@@ -136,7 +136,8 @@ func update_car(delta: float, player_speed: float) -> void:
 	position = Vector3(x, 0.0, z)
 	rotation.y = yaw + (PI if oncoming else 0.0)
 	if model:
-		model.spin_wheels(speed * delta)
+		# Oncoming cars are turned around, so they roll forward by |speed|.
+		model.spin_wheels(absf(speed) * delta)
 
 
 func start_lane_change(new_lane: int) -> void:

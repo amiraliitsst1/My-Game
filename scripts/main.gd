@@ -73,8 +73,7 @@ func _ready() -> void:
 	traffic.name = "Traffic"
 	add_child(traffic)
 	traffic.build()
-	traffic.configure(traffic_two_way, traffic_speed_level, traffic_density_level)
-	traffic.reset()
+	_apply_traffic_config()
 
 	camera_rig = CameraRig.new()
 	camera_rig.name = "CameraRig"
@@ -461,8 +460,7 @@ func _start_game() -> void:
 	player.reset()
 	player.set_lights(lights_on)
 	player.set_hazard(false)
-	traffic.configure(traffic_two_way, traffic_speed_level, traffic_density_level)
-	traffic.reset()
+	_apply_traffic_config()
 	camera_rig.reset(player.x)
 	hud.reset_hud()
 	state = State.PLAYING
@@ -491,8 +489,7 @@ func _back_to_menu() -> void:
 	player.reset()
 	player.set_lights(lights_on)
 	player.set_hazard(false)
-	traffic.configure(traffic_two_way, traffic_speed_level, traffic_density_level)
-	traffic.reset()
+	_apply_traffic_config()
 	camera_rig.reset(player.x)
 	hud.show_menu()
 	state = State.MENU
@@ -510,11 +507,17 @@ func _on_option_changed(group: String, value: int) -> void:
 			traffic_speed_level = clampi(value, 0, 2)
 		"density":
 			traffic_density_level = clampi(value, 0, 2)
-	traffic.configure(traffic_two_way, traffic_speed_level, traffic_density_level)
-	traffic.reset()
+	_apply_traffic_config()
 	_save_progress()
 	audio.play_click()
 	_sync_hud()
+
+
+func _apply_traffic_config() -> void:
+	traffic.configure(traffic_two_way, traffic_speed_level, traffic_density_level)
+	var min_x := GameConfig.PLAYER_MIN_X_TWOWAY if traffic_two_way else GameConfig.PLAYER_MIN_X
+	player.set_road_bounds(min_x)
+	traffic.reset()
 
 
 func _toggle_camera() -> void:

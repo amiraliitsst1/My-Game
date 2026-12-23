@@ -107,9 +107,9 @@ func _avg_abs_speed() -> float:
 	return total / arr.size()
 
 
-func _cars_in_traffic_lanes() -> bool:
+func _cars_in_lanes(min_x: float, max_x: float) -> bool:
 	for car in _active():
-		if car.x < 1.2 or car.x > 6.0:
+		if car.x < min_x or car.x > max_x:
 			return false
 	return true
 
@@ -136,7 +136,8 @@ func _run() -> void:
 			break
 	_check("player_nose_forward", head_found and head_z < -1.0, "headlights_z=%.2f" % head_z)
 	_check("traffic_is_car2_car3", main.traffic.pool[0].model.car_id == 2 and main.traffic.pool[1].model.car_id == 3)
-	_check("prefill_oneway", _active().size() > 0 and _cars_in_traffic_lanes(), "cars=" + str(_active().size()))
+	_check("prefill_oneway", _active().size() > 0 and _cars_in_lanes(1.2, 6.0), "cars=" + str(_active().size()))
+	_check("oneway_player_bounds", main.player.min_x > 0.0, "min_x=%.2f" % main.player.min_x)
 	await _shot("01_menu")
 
 	# --- one-way traffic check ---
@@ -151,10 +152,14 @@ func _run() -> void:
 	await _wait(2)
 	var all_oncoming := _active().size() > 0
 	for car in _active():
-		if not car.oncoming or car.speed >= 0.0:
+		# Oncoming: negative (signed) speed, nose turned toward the player (+Z),
+		# and placed on the left carriageway (x < 0).
+		var heading_ok := absf(wrapf(absf(car.rotation.y) - PI, -PI, PI)) < 0.2
+		if not car.oncoming or car.speed >= 0.0 or car.x > -1.0 or not heading_ok:
 			all_oncoming = false
 	_check("twoway_direction", main.traffic_two_way and all_oncoming, "cars=" + str(_active().size()))
-	_check("twoway_lanes", _cars_in_traffic_lanes())
+	_check("twoway_lanes", _cars_in_lanes(-6.0, -1.2))
+	_check("twoway_player_bounds", main.player.min_x < -5.0, "min_x=%.2f" % main.player.min_x)
 	await _shot("02_menu_twoway")
 
 	# --- settings: traffic speed (low vs high) ---
@@ -186,6 +191,7 @@ func _run() -> void:
 	# --- controls overlay ---
 	_tap_btn("controls")
 	await _wait(3)
+	_check("oneway_bounds_restored", main.player.min_x > 0.0, "min_x=%.2f" % main.player.min_x)
 	_check("controls_overlay", hud.overlay == OV_CONTROLS)
 	await _shot("04_controls")
 	_tap_btn("back")
@@ -351,7 +357,7 @@ func _run() -> void:
 		if car.oncoming and car.speed < 0.0:
 			oncoming_now += 1
 	_check("resume_button", main.state == STATE_PLAYING and hud.overlay == OV_NONE)
-	_check("twoway_gameplay", oncoming_now > 0 and _cars_in_traffic_lanes(), "oncoming=%d" % oncoming_now)
+	_check("twoway_gameplay", oncoming_now > 0 and _cars_in_lanes(-6.0, -1.2), "oncoming=%d" % oncoming_now)
 	await _shot("13_twoway_gameplay")
 
 	# --- two-way crash flow ---
@@ -361,10 +367,11 @@ func _run() -> void:
 			crash_car = car
 			break
 	if crash_car:
-		main.player.x = 5.4
-		crash_car.x = 5.4
-		crash_car.lane = 1
-		crash_car.target_lane = 1
+		# Player steers into the oncoming left lane: head-on crash must happen there.
+		main.player.x = -1.8
+		crash_car.x = -1.8
+		crash_car.lane = 0
+		crash_car.target_lane = 0
 		crash_car.oncoming = true
 		crash_car.z = -10.0
 		crash_car.prev_z = -10.0

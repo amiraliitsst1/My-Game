@@ -18,6 +18,7 @@ var hazard_on := false
 var crashed := false
 var half_length := 2.05
 var half_width := 0.86
+var min_x := GameConfig.PLAYER_MIN_X
 
 var visual: Node3D
 var model: CarModel
@@ -133,8 +134,8 @@ func update(delta: float, steer: float, gas: bool, brake: bool) -> void:
 			response = 34.0
 		lateral_vel = move_toward(lateral_vel, target_lat, response * delta)
 		x += lateral_vel * delta
-		if x <= GameConfig.PLAYER_MIN_X:
-			x = GameConfig.PLAYER_MIN_X
+		if x <= min_x:
+			x = min_x
 			if lateral_vel < -1.2:
 				_scrape_barrier(-1.0)
 			lateral_vel = maxf(lateral_vel, 0.0)
@@ -146,7 +147,7 @@ func update(delta: float, steer: float, gas: bool, brake: bool) -> void:
 			lateral_vel = minf(lateral_vel, 0.0)
 			speed = maxf(0.0, speed - 5.0 * delta)
 	else:
-		x = clampf(x + lateral_vel * delta, GameConfig.PLAYER_MIN_X, GameConfig.PLAYER_MAX_X)
+		x = clampf(x + lateral_vel * delta, min_x, GameConfig.PLAYER_MAX_X)
 		lateral_vel = move_toward(lateral_vel, 0.0, 5.5 * delta)
 		_crash_yaw += _crash_yaw_vel * delta
 		_crash_yaw_vel = move_toward(_crash_yaw_vel, 0.0, 1.9 * delta)
@@ -202,6 +203,13 @@ func get_gear() -> int:
 
 func get_rpm_ratio() -> float:
 	return GameConfig.rpm_ratio(get_speed_kmh())
+
+
+func set_road_bounds(new_min_x: float) -> void:
+	## Left road limit: the centre line in one-way, the left road edge in two-way.
+	min_x = new_min_x
+	x = clampf(x, min_x, GameConfig.PLAYER_MAX_X)
+	position.x = x
 
 
 func set_lights(on: bool) -> void:

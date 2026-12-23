@@ -11,6 +11,8 @@ const GUARDRAIL_X := 12.05
 const CHUNK_LENGTH := 60.0
 const CHUNK_COUNT := 6
 const PLAYER_MIN_X := 0.72
+# Two-way mode: the player may cross the centre line to the left lanes.
+const PLAYER_MIN_X_TWOWAY := -10.30
 const PLAYER_MAX_X := 10.30
 
 # --- Player car ------------------------------------------------------------
@@ -27,8 +29,11 @@ const TRAFFIC_POOL_SIZE := 16
 const TRAFFIC_SPAWN_Z := -262.0
 const TRAFFIC_DESPAWN_FRONT := -345.0
 const TRAFFIC_DESPAWN_BEHIND := 45.0
-# Traffic always uses the two left lanes of the player's carriageway.
+# One-way traffic uses the two left lanes of the player's carriageway
+# (right side of the road). Two-way traffic uses the two lanes of the opposite
+# carriageway (left side of the road) and drives toward the player.
 const TRAFFIC_LANES: Array[float] = [1.8, 5.4]
+const TRAFFIC_LANES_TWOWAY: Array[float] = [-1.8, -5.4]
 const TRAFFIC_MODELS: Array[int] = [2, 3]                # car2.glb, car3.glb
 # Lane pace in km/h: [left lane, middle lane] for one-way / two-way.
 const TRAFFIC_SPEED_ONEWAY_KMH: Array[float] = [106.0, 84.0]
