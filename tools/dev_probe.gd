@@ -122,6 +122,19 @@ func _run() -> void:
 		" traffic_len=", snappedf(main.traffic.pool[0].model.length, 0.01), ",", snappedf(main.traffic.pool[1].model.length, 0.01))
 	_check("starts_in_menu", main.state == STATE_MENU and hud.overlay == OV_MENU)
 	_check("player_is_car1", main.player.model.car_id == 1)
+	# car1 nose check: headlights (WhiteGlass) must sit in front of the car (z < 0).
+	var head_z := 0.0
+	var head_found := false
+	for e in main.player.model._mesh_entries():
+		var mi: MeshInstance3D = e["mi"]
+		if mi.mesh == null:
+			continue
+		if main.player.model._has_material(mi, ["WhiteGlass"]):
+			var ab: AABB = (e["xf"] as Transform3D) * mi.get_aabb()
+			head_z = ab.get_center().z
+			head_found = true
+			break
+	_check("player_nose_forward", head_found and head_z < -1.0, "headlights_z=%.2f" % head_z)
 	_check("traffic_is_car2_car3", main.traffic.pool[0].model.car_id == 2 and main.traffic.pool[1].model.car_id == 3)
 	_check("prefill_oneway", _active().size() > 0 and _cars_in_traffic_lanes(), "cars=" + str(_active().size()))
 	await _shot("01_menu")

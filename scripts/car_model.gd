@@ -12,7 +12,7 @@ const MODEL_PATHS := {
 }
 # Forward length in metres and yaw correction so the nose points at -Z.
 const MODEL_LENGTH := {1: 4.33, 2: 3.92, 3: 4.55}
-const MODEL_YAW := {1: PI * 0.5, 2: PI, 3: 0.0}
+const MODEL_YAW := {1: PI * 1.5, 2: PI, 3: 0.0}
 const MODEL_WHEEL_RADIUS := {1: 0.305, 2: 0.285, 3: 0.325}
 # car2: tyres + rims are separate nodes. car3: tyres are found by material.
 const CAR2_WHEEL_NODES := ["Object_29", "Object_30", "Object_31", "Object_32", "Object_36", "Object_37", "Object_38"]
