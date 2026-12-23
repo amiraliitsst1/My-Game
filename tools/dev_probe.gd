@@ -14,6 +14,7 @@ const OV_SETTINGS := 2
 const OV_CONTROLS := 3
 const OV_PAUSE := 4
 const OV_CRASH := 5
+const CHUNK_SPAN := float(GameConfig.CHUNK_COUNT - 1) * GameConfig.CHUNK_LENGTH
 
 var main: Node
 var hud: Node
@@ -136,7 +137,7 @@ func _run() -> void:
 			break
 	_check("player_nose_forward", head_found and head_z < -1.0, "headlights_z=%.2f" % head_z)
 	_check("traffic_is_car2_car3", main.traffic.pool[0].model.car_id == 2 and main.traffic.pool[1].model.car_id == 3)
-	_check("prefill_oneway", _active().size() > 0 and _cars_in_lanes(1.2, 6.0), "cars=" + str(_active().size()))
+	_check("prefill_oneway", _active().size() > 0 and _cars_in_lanes(2.0, 8.0), "cars=" + str(_active().size()))
 	await _shot("01_menu")
 
 	# --- one-way traffic check ---
@@ -154,10 +155,10 @@ func _run() -> void:
 		# Oncoming: negative (signed) speed, nose turned toward the player (+Z),
 		# and placed on the left carriageway (x < 0).
 		var heading_ok := absf(wrapf(absf(car.rotation.y) - PI, -PI, PI)) < 0.2
-		if not car.oncoming or car.speed >= 0.0 or car.x > -1.0 or not heading_ok:
+		if not car.oncoming or car.speed >= 0.0 or car.x > -2.0 or not heading_ok:
 			all_oncoming = false
 	_check("twoway_direction", main.traffic_two_way and all_oncoming, "cars=" + str(_active().size()))
-	_check("twoway_lanes", _cars_in_lanes(-6.0, -1.2))
+	_check("twoway_lanes", _cars_in_lanes(-8.0, -2.0))
 	await _shot("02_menu_twoway")
 
 	# --- settings: traffic speed (low vs high) ---
@@ -200,13 +201,111 @@ func _run() -> void:
 	await _wait(4)
 	_check("start_button", main.state == STATE_PLAYING and hud.overlay == OV_NONE)
 
+	# --- road & environment after the start: the GLB road model, no guard
+	# rails, no invisible blockers, four lanes, joined sections, MultiMesh
+	# trees/bushes/grass that stay off the carriageway. ---
+	var hw: Highway = main.highway
+	var surf_names: Array[String] = []
+	for si in hw.road_mesh.get_surface_count():
+		var sm := hw.road_mesh.surface_get_material(si)
+		surf_names.append(sm.resource_name if sm else "")
+	var rail_gone := true
+	for banned in ["Concrete", "Reflector_White", "Reflector_Amber", "Plastic_White"]:
+		if surf_names.has(banned):
+			rail_gone = false
+	_check("road_model_loaded", surf_names.has("Asphalt") and surf_names.has("Line_White") and surf_names.has("Line_Yellow") and surf_names.has("Gravel"), str(surf_names))
+	_check("no_guardrail_geometry", rail_gone, str(surf_names))
+	var road_aabb: AABB = hw.road_mesh.get_aabb()
+	_check("road_section_24m", absf(road_aabb.size.z - 24.0) < 0.05 and absf(road_aabb.size.x - 25.0) < 0.25 and absf(road_aabb.end.y) < 0.05 and absf(road_aabb.position.y + 0.3) < 0.05, "y %.2f..%.2f x %.1f z %.1f" % [road_aabb.position.y, road_aabb.end.y, road_aabb.size.x, road_aabb.size.z])
+	var blockers := 0
+	for n in main.find_children("*", "StaticBody3D", true, false):
+		blockers += 1
+	for n in main.find_children("*", "Area3D", true, false):
+		blockers += 1
+	_check("no_road_blockers", blockers == 0, "static/area=%d" % blockers)
+	var lane_list: Array[float] = []
+	lane_list.append_array(GameConfig.TRAFFIC_LANES)
+	lane_list.append_array(GameConfig.TRAFFIC_LANES_TWOWAY)
+	var lanes_ok := lane_list.size() == 4 and GameConfig.LANE_CENTERS.size() == 2
+	for lx in lane_list:
+		if absf(lx) > GameConfig.PLAYER_MAX_X or absf(lx) > GameConfig.ROAD_PAVED_HALF - 2.0:
+			lanes_ok = false
+	lanes_ok = lanes_ok and GameConfig.PLAYER_MIN_X <= lane_list[3] and GameConfig.PLAYER_MAX_X >= lane_list[1]
+	_check("four_lanes_open", lanes_ok, "lanes=%s" % str(lane_list))
+	_check("road_pool", hw.chunks.size() == GameConfig.CHUNK_COUNT and hw.road_mm.instance_count == GameConfig.CHUNK_COUNT)
+	var zs: Array[float] = []
+	for z in hw.chunk_z:
+		zs.append(z)
+	zs.sort()
+	var joined := zs.size() == GameConfig.CHUNK_COUNT and zs[0] <= -(CHUNK_SPAN - GameConfig.CHUNK_LENGTH) and zs[zs.size() - 1] >= 0.0 and zs[zs.size() - 1] <= GameConfig.CHUNK_LENGTH
+	for k in range(1, zs.size()):
+		if absf((zs[k] - zs[k - 1]) - GameConfig.CHUNK_LENGTH) > 0.001:
+			joined = false
+	joined = joined and absf((zs[zs.size() - 1] - zs[0]) - CHUNK_SPAN) < 0.001
+	_check("road_sections_join", joined, "z %.1f..%.1f" % [zs[0], zs[zs.size() - 1]])
+	var veg_bad := 0
+	var veg_left := 0
+	var veg_right := 0
+	var tree_count := 0
+	var bush_count := 0
+	var tuft_count := 0
+	var min_abs_x := 1e9
+	var layers_ok := true
+	for i in hw.chunks.size():
+		var layers: Array = [hw.oaks_full[i], hw.bushes_a[i], hw.bushes_b[i], hw.grass_tufts[i], hw.weed_tufts[i]]
+		for layer in layers:
+			var mm: MultiMesh = (layer as MultiMeshInstance3D).multimesh
+			if mm == null or mm.transform_format != MultiMesh.TRANSFORM_3D:
+				layers_ok = false
+				continue
+			if mm.visible_instance_count <= 0 or mm.visible_instance_count > mm.instance_count:
+				layers_ok = false
+		# The dummy renderer does not keep MultiMesh buffers, so the layout
+		# is checked through the same pure function that feeds the MultiMeshes.
+		var data: Dictionary = Highway.layout_data(hw.chunk_seed[i])
+		var plant_sets: Array = [
+			[data["trees"], true], [data["bushes"][0], false], [data["bushes"][1], false],
+			[data["grass"], false], [data["weeds"], false],
+		]
+		for set_i in plant_sets.size():
+			var is_tree: bool = plant_sets[set_i][1]
+			for t in plant_sets[set_i][0]:
+				var tf: Transform3D = t
+				var px: float = tf.origin.x
+				min_abs_x = minf(min_abs_x, absf(px))
+				if px < 0.0:
+					veg_left += 1
+				else:
+					veg_right += 1
+				var reach: float = absf(px) - tf.basis.x.length() * 1.20
+				if is_tree:
+					tree_count += 1
+					reach = absf(px) - tf.basis.x.length() * 1.06
+				elif set_i <= 2:
+					bush_count += 1
+				else:
+					tuft_count += 1
+				if reach < 10.9 or absf(px) > 100.0:
+					veg_bad += 1
+	_check("env_multimesh", layers_ok and hw.oaks_full.size() == hw.chunks.size() and hw.grass_tufts.size() == hw.chunks.size())
+	_check("trees_both_sides", tree_count > 0 and veg_left > 0 and veg_right > 0, "trees=%d plants=%d left=%d right=%d" % [tree_count, tree_count + bush_count + tuft_count, veg_left, veg_right])
+	_check("grass_and_bushes", bush_count > 0 and tuft_count > 0, "bushes=%d tufts=%d" % [bush_count, tuft_count])
+	_check("plants_off_road", veg_bad == 0 and min_abs_x >= 12.5, "bad=%d min_x=%.2f" % [veg_bad, min_abs_x])
+	var lod_ok := true
+	for i in hw.chunks.size():
+		var near_chunk: bool = hw.chunk_z[i] > -Highway.LOD_DISTANCE
+		if hw.oaks_full[i].visible != near_chunk or hw.oaks_lod[i].visible == near_chunk:
+			lod_ok = false
+	_check("oak_lod", lod_ok)
+
 	# --- no invisible barrier at the road centre: the car can cross the centre
 	# line and sit on the opposite lanes, and it does not scrape there. ---
-	main.player.x = -1.8
+	var left_lane: float = GameConfig.TRAFFIC_LANES_TWOWAY[0]
+	main.player.x = left_lane
 	main.player.lateral_vel = 0.0
 	var scrape_before: int = main.player._scrape_cooldown
 	await _wait(3)
-	_check("center_line_open", absf(main.player.x + 1.8) < 0.05 and main.state == STATE_PLAYING, "x=%.2f" % main.player.x)
+	_check("center_line_open", absf(main.player.x - left_lane) < 0.05 and main.state == STATE_PLAYING, "x=%.2f" % main.player.x)
 	_check("no_center_scrape", main.player._scrape_cooldown <= scrape_before, "x=%.2f cd=%.2f" % [main.player.x, main.player._scrape_cooldown])
 
 	# --- real side edge still holds the car on the road ---
@@ -214,7 +313,7 @@ func _run() -> void:
 	main.player.lateral_vel = -3.0
 	await _wait(2)
 	_check("left_road_edge_holds", main.player.x >= GameConfig.PLAYER_MIN_X - 0.01, "x=%.2f" % main.player.x)
-	main.player.x = 5.4
+	main.player.x = GameConfig.PLAYER_START_X
 	main.player.lateral_vel = 0.0
 
 	var start_kmh: float = main.player.get_speed_kmh()
@@ -244,7 +343,7 @@ func _run() -> void:
 	_check("brake_release", not hud.is_pad_pressed("brake"))
 
 	# --- steering pads + front wheel steering visual ---
-	main.player.x = 5.4
+	main.player.x = GameConfig.PLAYER_START_X
 	var x0: float = main.player.x
 	var right_pos: Vector2 = hud._pad_centers["right"]
 	hud._pointer_down("rp", right_pos)
@@ -276,8 +375,8 @@ func _run() -> void:
 				min_gap = minf(min_gap, absf(a.z - b.z))
 	_check("traffic_spacing", min_gap > 4.2, "min_gap=%.1f cars=%d" % [min_gap, active_snapshot.size()])
 
-	# --- high speed handling (free right lane) ---
-	main.player.x = 9.0
+	# --- high speed handling (free right shoulder) ---
+	main.player.x = 8.9
 	main.player.lateral_vel = 0.0
 	Input.action_press("accelerate")
 	await _sleep(6.5)
@@ -293,8 +392,38 @@ func _run() -> void:
 	await _sleep(0.25)
 	_check("high_speed_steer_stable", absf(main.player.x - x_fast) > 0.2 and absf(main.player.x - x_fast) < 3.6 and slide < 9.0, "dx=%.2f lat=%.2f" % [absf(main.player.x - x_fast), slide])
 
+	# --- endless road & nature: recycle every chunk once and check the road
+	# stays continuous, fully planted and never repeats the same layout. ---
+	var seed_before: int = hw.chunk_seed[0]
+	var tree_before: Transform3D = Highway.layout_data(seed_before)["trees"][0]
+	var bush_before: Transform3D = Highway.layout_data(seed_before)["bushes"][0][0]
+	for step in GameConfig.CHUNK_COUNT:
+		hw.scroll(GameConfig.CHUNK_LENGTH)
+	var seed_after: int = hw.chunk_seed[0]
+	var tree_after: Transform3D = Highway.layout_data(seed_after)["trees"][0]
+	var bush_after: Transform3D = Highway.layout_data(seed_after)["bushes"][0][0]
+	var zs2: Array[float] = []
+	for z in hw.chunk_z:
+		zs2.append(z)
+	zs2.sort()
+	var endless_ok := zs2.size() == GameConfig.CHUNK_COUNT and zs2[0] <= -(CHUNK_SPAN - GameConfig.CHUNK_LENGTH) and zs2[zs2.size() - 1] >= 0.0 and zs2[zs2.size() - 1] <= GameConfig.CHUNK_LENGTH
+	for k in range(1, zs2.size()):
+		if absf((zs2[k] - zs2[k - 1]) - GameConfig.CHUNK_LENGTH) > 0.001:
+			endless_ok = false
+	var placed_ok := hw.road_mm.instance_count == GameConfig.CHUNK_COUNT
+	for i in hw.chunks.size():
+		if absf(hw.chunks[i].position.z - hw.chunk_z[i]) > 0.001:
+			placed_ok = false
+	_check("endless_road", endless_ok and placed_ok, "z %.1f..%.1f" % [zs2[0], zs2[zs2.size() - 1]])
+	var env_filled := true
+	for i in hw.chunks.size():
+		if hw.oaks_full[i].multimesh.visible_instance_count <= 0 or hw.bushes_a[i].multimesh.visible_instance_count + hw.bushes_b[i].multimesh.visible_instance_count <= 0 or hw.grass_tufts[i].multimesh.visible_instance_count <= 0 or hw.weed_tufts[i].multimesh.visible_instance_count <= 0:
+			env_filled = false
+	_check("env_infinite", env_filled)
+	_check("no_repeat_layout", seed_before != seed_after and (tree_before.origin.distance_to(tree_after.origin) > 0.05 or absf(tree_before.basis.x.length() - tree_after.basis.x.length()) > 0.01 or bush_before.origin.distance_to(bush_after.origin) > 0.05), "tree %.1f,%.1f -> %.1f,%.1f m" % [tree_before.origin.x, tree_before.origin.z, tree_after.origin.x, tree_after.origin.z])
+
 	# --- overtake scoring ---
-	main.player.x = 9.0
+	main.player.x = 8.9
 	var target: TrafficCar = null
 	for car in _active():
 		if car.z < -20.0:
@@ -305,7 +434,7 @@ func _run() -> void:
 		target.target_lane = 1
 		target.state = TrafficCar.State.CRUISE
 		target.oncoming = false
-		target.x = 5.4
+		target.x = GameConfig.LANE_CENTERS[1]
 		target.z = -8.0
 		target.prev_z = -8.0
 		target.speed = 4.0
@@ -372,7 +501,7 @@ func _run() -> void:
 		if car.oncoming and car.speed < 0.0:
 			oncoming_now += 1
 	_check("resume_button", main.state == STATE_PLAYING and hud.overlay == OV_NONE)
-	_check("twoway_gameplay", oncoming_now > 0 and _cars_in_lanes(-6.0, -1.2), "oncoming=%d" % oncoming_now)
+	_check("twoway_gameplay", oncoming_now > 0 and _cars_in_lanes(-8.0, -2.0), "oncoming=%d" % oncoming_now)
 	await _shot("13_twoway_gameplay")
 
 	# --- two-way crash flow ---
@@ -383,8 +512,8 @@ func _run() -> void:
 			break
 	if crash_car:
 		# Player steers into the oncoming left lane: head-on crash must happen there.
-		main.player.x = -1.8
-		crash_car.x = -1.8
+		main.player.x = GameConfig.TRAFFIC_LANES_TWOWAY[0]
+		crash_car.x = GameConfig.TRAFFIC_LANES_TWOWAY[0]
 		crash_car.lane = 0
 		crash_car.target_lane = 0
 		crash_car.oncoming = true

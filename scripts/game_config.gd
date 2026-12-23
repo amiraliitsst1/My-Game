@@ -4,16 +4,18 @@ extends RefCounted
 
 # --- Road layout -----------------------------------------------------------
 const LANE_WIDTH := 3.6
-const LANE_CENTERS: Array[float] = [1.8, 5.4, 9.0]      # player carriageway (right)
-const PLAYER_START_X := 9.0                              # right lane
-const ROAD_PAVED_HALF := 11.6
-const GUARDRAIL_X := 12.05
-const CHUNK_LENGTH := 60.0
-const CHUNK_COUNT := 6
-# The whole paved road (both carriageways) is drivable. There is no wall at
-# the centre line: only the left and right road edges stop the car.
-const PLAYER_MIN_X := -10.30
-const PLAYER_MAX_X := 10.30
+# Lane centres of the four-lane road model (highway-straight-section.glb):
+# two lanes on each side of the double yellow centre line.
+const LANE_CENTERS: Array[float] = [3.2, 6.8]            # right carriageway
+const PLAYER_START_X := 6.8                              # right lane
+const ROAD_PAVED_HALF := 11.1                            # asphalt edge in the model
+const ROAD_SHOULDER_HALF := 12.5                         # gravel edge in the model
+const CHUNK_LENGTH := 24.0                               # one road section
+const CHUNK_COUNT := 16                                  # pooled sections (~370 m)
+# The whole paved road (all four lanes) is drivable. There is no wall at the
+# centre line and no guard rail: only the asphalt edges stop the car.
+const PLAYER_MIN_X := -10.20
+const PLAYER_MAX_X := 10.20
 
 # --- Player car ------------------------------------------------------------
 const PLAYER_HALF_WIDTH := 0.86
@@ -32,8 +34,8 @@ const TRAFFIC_DESPAWN_BEHIND := 45.0
 # One-way traffic uses the two left lanes of the player's carriageway
 # (right side of the road). Two-way traffic uses the two lanes of the opposite
 # carriageway (left side of the road) and drives toward the player.
-const TRAFFIC_LANES: Array[float] = [1.8, 5.4]
-const TRAFFIC_LANES_TWOWAY: Array[float] = [-1.8, -5.4]
+const TRAFFIC_LANES: Array[float] = [3.2, 6.8]
+const TRAFFIC_LANES_TWOWAY: Array[float] = [-3.2, -6.8]
 const TRAFFIC_MODELS: Array[int] = [2, 3]                # car2.glb, car3.glb
 # Lane pace in km/h: [left lane, middle lane] for one-way / two-way.
 const TRAFFIC_SPEED_ONEWAY_KMH: Array[float] = [106.0, 84.0]

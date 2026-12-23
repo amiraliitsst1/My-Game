@@ -14,8 +14,8 @@ var oncoming := false
 
 var lane := 0
 var target_lane := 0
-var lane_xs: Array[float] = [5.4, 9.0]
-var x := 5.4
+var lane_xs: Array[float] = GameConfig.TRAFFIC_LANES
+var x := GameConfig.TRAFFIC_LANES[0]
 var z := -100.0
 var prev_z := -100.0
 var yaw := 0.0

@@ -7,7 +7,7 @@ extends Node3D
 
 signal barrier_scraped(side: int)
 
-var x := 5.4
+var x := GameConfig.PLAYER_START_X
 var speed := GameConfig.START_SPEED
 var lateral_vel := 0.0
 var steer_vis := 0.0
