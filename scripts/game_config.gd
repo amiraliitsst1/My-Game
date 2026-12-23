@@ -10,9 +10,9 @@ const ROAD_PAVED_HALF := 11.6
 const GUARDRAIL_X := 12.05
 const CHUNK_LENGTH := 60.0
 const CHUNK_COUNT := 6
-const PLAYER_MIN_X := 0.72
-# Two-way mode: the player may cross the centre line to the left lanes.
-const PLAYER_MIN_X_TWOWAY := -10.30
+# The whole paved road (both carriageways) is drivable. There is no wall at
+# the centre line: only the left and right road edges stop the car.
+const PLAYER_MIN_X := -10.30
 const PLAYER_MAX_X := 10.30
 
 # --- Player car ------------------------------------------------------------

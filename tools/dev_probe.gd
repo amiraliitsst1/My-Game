@@ -137,7 +137,6 @@ func _run() -> void:
 	_check("player_nose_forward", head_found and head_z < -1.0, "headlights_z=%.2f" % head_z)
 	_check("traffic_is_car2_car3", main.traffic.pool[0].model.car_id == 2 and main.traffic.pool[1].model.car_id == 3)
 	_check("prefill_oneway", _active().size() > 0 and _cars_in_lanes(1.2, 6.0), "cars=" + str(_active().size()))
-	_check("oneway_player_bounds", main.player.min_x > 0.0, "min_x=%.2f" % main.player.min_x)
 	await _shot("01_menu")
 
 	# --- one-way traffic check ---
@@ -159,7 +158,6 @@ func _run() -> void:
 			all_oncoming = false
 	_check("twoway_direction", main.traffic_two_way and all_oncoming, "cars=" + str(_active().size()))
 	_check("twoway_lanes", _cars_in_lanes(-6.0, -1.2))
-	_check("twoway_player_bounds", main.player.min_x < -5.0, "min_x=%.2f" % main.player.min_x)
 	await _shot("02_menu_twoway")
 
 	# --- settings: traffic speed (low vs high) ---
@@ -191,7 +189,6 @@ func _run() -> void:
 	# --- controls overlay ---
 	_tap_btn("controls")
 	await _wait(3)
-	_check("oneway_bounds_restored", main.player.min_x > 0.0, "min_x=%.2f" % main.player.min_x)
 	_check("controls_overlay", hud.overlay == OV_CONTROLS)
 	await _shot("04_controls")
 	_tap_btn("back")
@@ -202,6 +199,24 @@ func _run() -> void:
 	_tap_btn("start")
 	await _wait(4)
 	_check("start_button", main.state == STATE_PLAYING and hud.overlay == OV_NONE)
+
+	# --- no invisible barrier at the road centre: the car can cross the centre
+	# line and sit on the opposite lanes, and it does not scrape there. ---
+	main.player.x = -1.8
+	main.player.lateral_vel = 0.0
+	var scrape_before: int = main.player._scrape_cooldown
+	await _wait(3)
+	_check("center_line_open", absf(main.player.x + 1.8) < 0.05 and main.state == STATE_PLAYING, "x=%.2f" % main.player.x)
+	_check("no_center_scrape", main.player._scrape_cooldown <= scrape_before, "x=%.2f cd=%.2f" % [main.player.x, main.player._scrape_cooldown])
+
+	# --- real side edge still holds the car on the road ---
+	main.player.x = GameConfig.PLAYER_MIN_X - 0.2
+	main.player.lateral_vel = -3.0
+	await _wait(2)
+	_check("left_road_edge_holds", main.player.x >= GameConfig.PLAYER_MIN_X - 0.01, "x=%.2f" % main.player.x)
+	main.player.x = 5.4
+	main.player.lateral_vel = 0.0
+
 	var start_kmh: float = main.player.get_speed_kmh()
 	await _shot("05_gameplay_chase")
 

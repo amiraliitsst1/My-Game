@@ -515,8 +515,6 @@ func _on_option_changed(group: String, value: int) -> void:
 
 func _apply_traffic_config() -> void:
 	traffic.configure(traffic_two_way, traffic_speed_level, traffic_density_level)
-	var min_x := GameConfig.PLAYER_MIN_X_TWOWAY if traffic_two_way else GameConfig.PLAYER_MIN_X
-	player.set_road_bounds(min_x)
 	traffic.reset()
 
 
